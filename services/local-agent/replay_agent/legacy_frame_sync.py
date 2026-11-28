@@ -17,7 +17,11 @@ import re
 import struct
 import tempfile
 
-from . import framing
+# Compatível com o agente empacotado e com os módulos avulsos da arena.
+if __package__:
+    from . import framing
+else:
+    import framing
 
 COURT_KEY = "QUADRA_02"
 _SHA = re.compile(r"^[0-9a-f]{64}$")
