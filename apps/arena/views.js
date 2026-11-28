@@ -31,7 +31,17 @@ function replayCard(ctx, v, refresh) {
       s.dlg.addEventListener('close', () => s.dlg.querySelector('video')?.pause(), { once: true });
     }) }, icon('eye', { size: 18 }), 'Ver'),
     el('button', { class: 'g-btn ' + (published ? 'g-btn--outline' : 'g-btn--primary') + ' g-btn--sm', type: 'button', onclick: guard(async () => {
-      await ctx.api.patch(`${ctx.base()}/videos/${v.id}`, { visibility: published ? 'private' : 'arena' }); toast(published ? 'Replay despublicado' : 'Replay publicado'); refresh();
+      const nextVisibility = published ? 'private' : 'arena';
+      await ctx.api.patch(`${ctx.base()}/videos/${v.id}`, { visibility: nextVisibility });
+      toast(published ? 'Replay despublicado' : 'Replay publicado');
+      // Ao publicar na aba "Aguardando", a entrada sai imediatamente da lista;
+      // a consulta de atualização posterior também refaz a paginação.
+      if (filters.vis && filters.vis !== nextVisibility) {
+        const card = Array.from(document.querySelectorAll('article.g-replay'))
+          .find((node) => node.dataset.replayId === String(v.id));
+        if (card) card.remove();
+      }
+      refresh();
     }) }, icon(published ? 'eyeOff' : 'check', { size: 18 }), published ? 'Despublicar' : 'Publicar'),
     ctx.isAdmin() ? el('button', { class: 'g-btn g-btn--ghost g-btn--sm', type: 'button', 'aria-label': 'Excluir replay ' + v.code, onclick: guard(async () => {
       if (await confirmSheet(`Excluir definitivamente o replay ${v.code}? O arquivo e as exportações serão removidos.`, 'Excluir')) { await ctx.api.del(`${ctx.base()}/videos/${v.id}?confirm=true`); toast('Replay excluído'); refresh(); }

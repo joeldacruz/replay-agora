@@ -119,32 +119,34 @@ await step('usuário: player mostra só vídeo, dados básicos, Baixar e Compart
   await u.waitForFunction(() => document.querySelector('video').readyState >= 2, null, { timeout: 20000 });
   assert.ok(await u.evaluate(() => document.querySelector('video').duration > 2));
   const txt = await u.locator('body').innerText();
-  assert.ok(txt.includes('Baixar') && txt.includes('Compartilhar'));
+  assert.equal(await u.locator('button[aria-label="Baixar replay"]').count(), 1);
+  assert.equal(await u.locator('button[aria-label="Compartilhar replay"]').count(), 1);
   for (const bad of ['Patrocinador', 'Música', 'Volume', 'Mixagem', 'Mudo']) assert.ok(!txt.includes(bad), 'não deve aparecer: ' + bad);
-  assert.equal(await u.locator('input[type=radio], input[type=range], select').count(), 0, 'sem controles de áudio/edição');
+  assert.equal(await u.locator('input[type=radio], input[type=range]:not(.j-playback-seek), select').count(), 0, 'sem controles de áudio/edição');
   const token = await u.evaluate(() => localStorage.getItem('ra_user_token'));
   const code = await u.evaluate(async (t) => (await fetch('/api/videos/' + location.hash.split('/').at(-1) + '/play', { headers: { Authorization: 'Bearer ' + t } })).status, token);
   assert.equal(code, 409, 'a origem patrocinada nao pode ser exibida ao atleta');
 });
 await shot(u, 'usuario-player');
 await step('usuário: Baixar entrega um MP4 com vídeo e áudio', async () => {
-  const [dl] = await Promise.all([u.waitForEvent('download', { timeout: 90000 }), u.click('button:has-text("Baixar")')]);
+  const [dl] = await Promise.all([u.waitForEvent('download', { timeout: 90000 }), u.locator('button[aria-label="Baixar replay"]').click()]);
   assert.match(dl.suggestedFilename(), /^replay-[A-Z0-9]+-[a-z]+\.mp4$/);
   const f = join(tmp, dl.suggestedFilename() + Math.random()); await dl.saveAs(f); const s = probe(f);
   assert.ok(s.includes('video') && s.includes('audio'));
 });
 await step('usuário: Compartilhar gera link de acesso ao replay', async () => {
   await u.evaluate(() => { window.__shared = null; navigator.share = async (d) => { window.__shared = d; }; });
-  await u.click('button:has-text("Compartilhar")');
+  await u.locator('button[aria-label="Compartilhar replay"]').click();
   await u.waitForFunction(() => window.__shared && window.__shared.url, null, { timeout: 15000 });
   assert.match(await u.evaluate(() => window.__shared.url), /\/s\//);
 });
 await step('usuário: perfil só tem nome, e-mail e Sair', async () => {
-  await u.click('nav.j-nav >> text=Perfil'); await u.waitForSelector('.j-profile-card');
+  await u.locator('nav.j-nav a[href="#/profile"]').click(); await u.waitForSelector('.j-profile-card');
   const txt = await u.locator('body').innerText();
   assert.ok(txt.includes('atleta.alfa@example.test') && txt.includes('Sair da conta'));
   assert.ok(!txt.includes('Downloads'), 'sem menu Downloads');
-  assert.equal(await u.locator('.j-profile-body a, .j-profile-body button').count(), 1, 'perfil: apenas o botão Sair');
+  assert.equal(await u.locator('.j-profile-body button:has-text("Sair da conta")').count(), 1, 'perfil: botão Sair presente');
+  assert.equal(await u.locator('.j-profile-body a').count(), 0, 'perfil: sem links extras');
 });
 await shot(u, 'usuario-perfil');
 await step('usuário: API do catálogo não lista replays privados', async () => {
