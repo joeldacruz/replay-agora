@@ -35,7 +35,11 @@ THUMB_MAX_BYTES = 262144
 
 def _frame_plan(frame: dict):
     """Valida arte/recibo sem depender da API ou do servidor central."""
-    from . import framing
+    # Compatibilidade: pacote no CI e módulo avulso na Quadra 02 operacional.
+    if __package__:
+        from . import framing
+    else:
+        import framing
     if not isinstance(frame, dict):
         raise PublishError("perfil de moldura inválido")
     p = Path(frame.get("localPath", ""))
@@ -165,7 +169,11 @@ def build_final(concat_list, final, angle, *, work_dir, expected_duration=None,
         cmd = [ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error",
                "-f", "concat", "-safe", "0", "-i", str(concat_list)]
         if frame_info is not None:
-            from . import framing
+            # Compatibilidade: pacote no CI e módulo avulso na Quadra 02 operacional.
+    if __package__:
+        from . import framing
+    else:
+        import framing
             png, (out_w, out_h), layout, geom = frame_info
             src = _video(_probe(_first_input(concat_list), ffprobe))
             src_w, src_h = src["width"], src["height"]
