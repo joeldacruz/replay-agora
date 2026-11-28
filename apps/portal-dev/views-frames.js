@@ -1,5 +1,6 @@
 // Molduras e Identidade Visual: biblioteca por arena, importação PNG/ZIP, editor de composição com prévia fiel, versões e associação a quadras.
 import { el, icon, fmt, pill, badge, toast, sheet, confirmSheet, fld, input, select, check, empty, section, kv } from './kit.js';
+import { VIBE_LAB_THEMES, vibeThemeMatch, vibeCourtMatch } from './vibe-lab-catalog.js';
 
 const P = '/api/platform';
 const ORIENT = { horizontal: 'Horizontal', vertical: 'Vertical', other: 'Outro' };
@@ -58,55 +59,26 @@ export async function molduras(ctx) {
 
 // Seleção sazonal da Arena Vibe em laboratório. Não chama endpoints de escrita:
 // um pedido local NÃO é aprovação nem altera a arena.
-const VIBE_LAB_THEMES = [
-  ['padrao', 'Arena Vibe Padrão', 'Uso diário'],
-  ['natal', 'Arena Vibe Natal', 'Campanha de Natal'],
-  ['fim-de-ano', 'Arena Vibe Fim de Ano', 'Encerramento do ano'],
-  ['ano-novo', 'Arena Vibe Ano Novo', 'Virada de ano'],
-];
-// SHA-256 dos PNGs enviados: identifica a arte mesmo após importação com nome de arquivo diferente.
-// Não é usado para aplicar ou autorizar qualquer mudança no servidor.
-const VIBE_LAB_SHA = {
-  padrao: '032183216e36dd84',
-  natal: 'e3126f0938055dff',
-  'fim-de-ano': '0a9c5d8975617d7b',
-  'ano-novo': 'a6af2013158f66e1',
-};
-const vibeName = (s) => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-function vibeThemeMatch(f, key) {
-  if (f.orientation !== 'vertical' || !f.available || !f.current) return false;
-  if (f.current.width !== 1080 || f.current.height !== 1920) return false;
-  const name = vibeName(f.name);
-  const sha = String(f.current.sha256 || '').toLowerCase();
-  if (sha.startsWith(VIBE_LAB_SHA[key])) return true;
-  const expected = {
-    padrao: ['arena vibe padrao', 'arena vibe padrao original'],
-    natal: ['arena vibe natal'],
-    'fim-de-ano': ['arena vibe fim de ano'],
-    'ano-novo': ['arena vibe ano novo'],
-  }[key];
-  return expected.some((prefix) => name === prefix || name.startsWith(prefix + ' '));
-}
 function vibeLabPicker(ctx, list, court) {
   const key = 'vibe-lab:' + ctx.S.arenaId + ':' + court.id;
-  const initial = VIBE_LAB_THEMES.some(([id]) => id === ctx.ls.get(key)) ? ctx.ls.get(key) : 'padrao';
+  const initial = VIBE_LAB_THEMES.some((t) => t.id === ctx.ls.get(key)) ? ctx.ls.get(key) : 'padrao';
   let chosen = initial;
   const status = el('p', { class: 'p-muted', role: 'status' });
   const preview = el('div', { class: 'p-frame-thumb' });
   const picker = el('select', { 'aria-label': 'Moldura vertical de laboratório' },
-    VIBE_LAB_THEMES.map(([id, name]) => {
+    VIBE_LAB_THEMES.map(({ id, name }) => {
       const found = list.find((f) => vibeThemeMatch(f, id));
       return el('option', { value: id, selected: id === chosen, disabled: !found },
         name + (found ? '' : ' — importar no catálogo'));
     }));
   // A escolha Padrão é exibida inicialmente mesmo se o PNG ainda não foi cadastrado.
   const draft = el('button', { type: 'button', class: 'p-btn p-btn--primary p-btn--sm' }, 'Selecionar no laboratório');
-  const request = el('button', { type: 'button', class: 'p-btn p-btn--outline p-btn--sm' }, 'Solicitar aprovação');
+  const request = el('button', { type: 'button', class: 'p-btn p-btn--outline p-btn--sm' }, 'Marcar para revisão local');
   let viewVersion = 0;
   const render = async () => {
     const version = ++viewVersion;
     const choice = list.find((f) => vibeThemeMatch(f, chosen));
-    const label = VIBE_LAB_THEMES.find(([id]) => id === chosen)?.[1] || 'Moldura';
+    const label = VIBE_LAB_THEMES.find((t) => t.id === chosen)?.name || 'Moldura';
     draft.disabled = !choice;
     request.disabled = !choice || ctx.ls.get(key) !== chosen;
     preview.replaceChildren(el('p', { class: 'p-muted' }, choice ? 'Carregando prévia…' : 'Ainda não cadastrada no catálogo da arena.'));
@@ -135,8 +107,8 @@ function vibeLabPicker(ctx, list, court) {
   request.onclick = () => {
     if (ctx.ls.get(key) !== chosen || !list.some((f) => vibeThemeMatch(f, chosen))) return;
     ctx.ls.set(key + ':approval', 'solicitada');
-    status.textContent = 'Solicitação registrada neste navegador. Aprovação e ativação remota continuam bloqueadas.';
-    toast('Pedido local registrado. Nenhum comando enviado à arena.');
+    status.textContent = 'Marcado para revisão neste navegador. Não é uma aprovação. Ativação remota bloqueada.';
+    toast('Revisão local marcada. Nenhum pedido remoto enviado.');
   };
   render();
   return section('Troca rápida de molduras — Quadra 02 (laboratório)',
@@ -154,7 +126,7 @@ function vibeLabPicker(ctx, list, court) {
   ctx.shell({ title: 'Molduras e Identidade Visual', subtitle: 'Biblioteca de molduras da arena, com composição, versões e distribuição ao servidor local.', actions: el('button', { class: 'p-btn p-btn--primary', type: 'button', onclick: importSheet }, icon('upload', { size: 18 }), 'Importar moldura'),
     content: el('div', { class: 'p-list' }, el('div', { class: 'p-ctxbar' }, el('span', {}, 'Arena: ', el('b', {}, ctx.arena().name))),
       cards.length ? el('div', { class: 'p-grid' }, cards) : empty('Nenhuma moldura cadastrada nesta arena.', el('button', { class: 'p-btn p-btn--primary', type: 'button', onclick: importSheet }, 'Importar a primeira moldura')),
-      courts.find((c) => c.localCourtKey === 'QUADRA_02' || c.local_court_key === 'QUADRA_02') ? vibeLabPicker(ctx, list, courts.find((c) => c.localCourtKey === 'QUADRA_02' || c.local_court_key === 'QUADRA_02')) : '',
+      courts.find((c) => vibeCourtMatch(c)) ? vibeLabPicker(ctx, list, courts.find((c) => vibeCourtMatch(c))) : '',
       courts.length ? section('Molduras por quadra', el('div', { class: 'p-list' }, assoc)) : '') });
 }
 
