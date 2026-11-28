@@ -77,22 +77,41 @@ def main() -> int:
     db = SessionLocal()
     central = db.query(Video).filter(Video.local_id.isnot(None)).count()
     dup = db.execute(__import__("sqlalchemy").text("SELECT COUNT(*) FROM (SELECT arena_id, local_id FROM videos WHERE local_id IS NOT NULL GROUP BY 1,2 HAVING COUNT(*)>1)")).scalar()
+    # A central armazena SOMENTE metadados e pequenas miniaturas JPEG.
+    # MP4s e quaisquer arquivos desconhecidos continuam proibidos.
+    expected_thumbnails = {
+        v.thumb_key for v in db.query(Video).filter(Video.local_id.isnot(None)).all()
+        if v.thumb_key
+    }
     db.close()
-    central_files = [p for p in (tmp / "central-storage").rglob("*") if p.is_file()] if (tmp / "central-storage").exists() else []
+    central_root = tmp / "central-storage"
+    central_files = [p for p in central_root.rglob("*") if p.is_file()] if central_root.exists() else []
+    thumbnails, unexpected = [], []
+    for p in central_files:
+        key = p.relative_to(central_root).as_posix()
+        data = p.read_bytes()
+        if (key in expected_thumbnails and key.endswith(".jpg")
+                and len(data) <= 256 * 1024 and len(data) >= 64
+                and data.startswith(bytes.fromhex("FFD8FF"))
+                and data.endswith(bytes.fromhex("FFD9"))):
+            thumbnails.append(p)
+        else:
+            unexpected.append(key)
     local = sum(x.store.count() for x in arenas)
     stats = [w.stats() for x in arenas for w in x.engine.workers.values()]
     rendered = [s["avgRenderS"] for s in stats if s["avgRenderS"]]
     rep = {
         "arenas": a.arenas, "courtsPerArena": a.courts, "rounds": a.rounds, "renderer": a.renderer, "outage": a.outage,
         "replaysLocal": local, "replaysCentral": central, "duplicatesCentral": dup, "pendingDuringOutage": outage_pending,
-        "pendingAfter": sum(x.store.count("pending") for x in arenas), "videoFilesInCentral": len(central_files),
+        "pendingAfter": sum(x.store.count("pending") for x in arenas), "videoFilesInCentral": len(unexpected),
+        "thumbnailsInCentral": len(thumbnails), "unexpectedFilesInCentral": unexpected[:10],
         "failed": sum(s["failed"] for s in stats), "avgRenderS": round(sum(rendered) / len(rendered), 3) if rendered else None,
         "p95RenderS": max((s["p95RenderS"] or 0) for s in stats), "avgCycleWallS": round(sum(cycle_walls) / len(cycle_walls), 2),
         "resyncAfterReconnectS": round(sync_s, 3), "totalWallS": round(total_s, 2), "process": usage, "cpus": os.cpu_count(),
     }
     print(json.dumps(rep, indent=2, ensure_ascii=False))
     fleet.stop()
-    ok = local == central and dup == 0 and not central_files and rep["pendingAfter"] == 0
+    ok = local == central and dup == 0 and not unexpected and rep["pendingAfter"] == 0
     print("RESULTADO:", "OK" if ok else "FALHA")
     return 0 if ok else 1
 
