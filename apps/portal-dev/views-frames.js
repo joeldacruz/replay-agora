@@ -45,6 +45,25 @@ export async function molduras(ctx) {
     fd.set('arenaId', S.arenaId); if (!fd.get('courtId')) fd.delete('courtId');
     const r = await ctx.api.form('POST', `${P}/frames`, fd); toast(`${r.length} moldura(s) importada(s)`); ctx.go();
   } });
+  const vibeCourt = courts.find((c) => vibeCourtMatch(c));
+  const labSelectedKey = vibeCourt ? 'vibe-lab-frame:' + S.arenaId + ':' + vibeCourt.id : null;
+  const chooseFrameForLab = (f) => {
+    if (!vibeCourt || !f.available || f.orientation !== 'vertical' ||
+        f.current?.width !== 1080 || f.current?.height !== 1920) {
+      toast('Somente molduras verticais 1080×1920 disponíveis podem ser selecionadas.', true);
+      return;
+    }
+    const current = list.find((item) => item.id === ctx.ls.get(labSelectedKey));
+    if (current?.id === f.id) { toast('Este modelo já está selecionado para laboratório.'); return; }
+    confirmSheet('Selecionar "' + f.name + '" para teste da Quadra 02? Não altera o servidor nem ativa a moldura.', 'Selecionar para teste')
+      .then((ok) => {
+        if (!ok) return;
+        ctx.ls.set(labSelectedKey, f.id);
+        ctx.ls.set(labSelectedKey + ':review', '');
+        toast('Modelo selecionado somente neste navegador. Ativação operacional bloqueada.');
+        ctx.go();
+      });
+  };
   const cards = await Promise.all(list.map(async (f) => {
     let url = null;
     try { url = await imageUrl(ctx, f.id); } catch { /* sem miniatura */ }
@@ -52,6 +71,11 @@ export async function molduras(ctx) {
       el('div', { class: 'p-row p-row--between' }, el('h2', {}, f.name), f.available ? pill('active', 'Disponível') : pill('stopped', 'Indisponível')),
       el('p', { class: 'p-muted' }, f.description || 'sem descrição'), kv('Formato', ORIENT[f.orientation]), kv('Arquivo', `${f.current.width}×${f.current.height} · v${f.current.version} · ${fmt.bytes(f.current.bytes)}`),
       kv('SHA-256', f.current.sha256.slice(0, 12) + '…'), kv('Usada por', f.usedBy.length ? f.usedBy.map((u) => u.court).join(', ') : 'nenhuma quadra'),
+      vibeCourt && f.available && f.orientation === 'vertical' && f.current.width === 1080 && f.current.height === 1920
+        ? el('button', { class: 'p-btn p-btn--primary p-btn--sm', type: 'button',
+          disabled: ctx.ls.get(labSelectedKey) === f.id, onclick: () => chooseFrameForLab(f) },
+          ctx.ls.get(labSelectedKey) === f.id ? 'Selecionada para teste' : 'Usar na Quadra 02 (teste)')
+        : '',
       el('div', { class: 'p-row' }, el('a', { class: 'p-btn p-btn--primary p-btn--sm', href: `#/molduras/${f.id}` }, icon('edit', { size: 14 }), 'Editar composição'),
         el('button', { class: 'p-btn p-btn--outline p-btn--sm', type: 'button', onclick: ctx.guard(async () => { await ctx.api.patch(`${P}/frames/${f.id}`, { available: !f.available }); ctx.go(); }) }, f.available ? 'Indisponibilizar' : 'Disponibilizar'),
         el('button', { class: 'p-btn p-btn--ghost p-btn--sm', type: 'button', onclick: ctx.guard(async () => { if (await confirmSheet(`Excluir a moldura "${f.name}" e todas as versões?`, 'Excluir')) { await ctx.api.del(`${P}/frames/${f.id}`); ctx.go(); } }) }, icon('trash', { size: 14 }))));
@@ -126,7 +150,11 @@ function vibeLabPicker(ctx, list, court) {
   ctx.shell({ title: 'Molduras e Identidade Visual', subtitle: 'Biblioteca de molduras da arena, com composição, versões e distribuição ao servidor local.', actions: el('button', { class: 'p-btn p-btn--primary', type: 'button', onclick: importSheet }, icon('upload', { size: 18 }), 'Importar moldura'),
     content: el('div', { class: 'p-list' }, el('div', { class: 'p-ctxbar' }, el('span', {}, 'Arena: ', el('b', {}, ctx.arena().name))),
       cards.length ? el('div', { class: 'p-grid' }, cards) : empty('Nenhuma moldura cadastrada nesta arena.', el('button', { class: 'p-btn p-btn--primary', type: 'button', onclick: importSheet }, 'Importar a primeira moldura')),
-      courts.find((c) => vibeCourtMatch(c)) ? vibeLabPicker(ctx, list, courts.find((c) => vibeCourtMatch(c))) : '',
+      vibeCourt ? el('div', { class: 'p-banner' },
+        'Modelo selecionado para laboratório na Quadra 02: ',
+        el('strong', {}, list.find((f) => f.id === ctx.ls.get(labSelectedKey))?.name || 'nenhum'),
+        '. A troca real pela botoeira não foi ativada. Não aplique a configuração geral do servidor.') : '',
+      vibeCourt ? vibeLabPicker(ctx, list, vibeCourt) : '',
       courts.length ? section('Molduras por quadra', el('div', { class: 'p-list' }, assoc)) : '') });
 }
 
