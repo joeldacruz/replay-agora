@@ -64,17 +64,28 @@ const VIBE_LAB_THEMES = [
   ['fim-de-ano', 'Arena Vibe Fim de Ano', 'Encerramento do ano'],
   ['ano-novo', 'Arena Vibe Ano Novo', 'Virada de ano'],
 ];
+// SHA-256 dos PNGs enviados: identifica a arte mesmo após importação com nome de arquivo diferente.
+// Não é usado para aplicar ou autorizar qualquer mudança no servidor.
+const VIBE_LAB_SHA = {
+  padrao: '032183216e36dd84',
+  natal: 'e3126f0938055dff',
+  'fim-de-ano': '0a9c5d8975617d7b',
+  'ano-novo': 'a6af2013158f66e1',
+};
 const vibeName = (s) => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 function vibeThemeMatch(f, key) {
   if (f.orientation !== 'vertical' || !f.available || !f.current) return false;
+  if (f.current.width !== 1080 || f.current.height !== 1920) return false;
   const name = vibeName(f.name);
+  const sha = String(f.current.sha256 || '').toLowerCase();
+  if (sha.startsWith(VIBE_LAB_SHA[key])) return true;
   const expected = {
     padrao: ['arena vibe padrao', 'arena vibe padrao original'],
     natal: ['arena vibe natal'],
     'fim-de-ano': ['arena vibe fim de ano'],
     'ano-novo': ['arena vibe ano novo'],
   }[key];
-  return expected.includes(name) && f.current.width === 1080 && f.current.height === 1920;
+  return expected.some((prefix) => name === prefix || name.startsWith(prefix + ' '));
 }
 function vibeLabPicker(ctx, list, court) {
   const key = 'vibe-lab:' + ctx.S.arenaId + ':' + court.id;
