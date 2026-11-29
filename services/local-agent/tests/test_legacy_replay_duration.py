@@ -34,13 +34,18 @@ class FakeTool:
 class FakeClient:
     def __init__(self, items, server=SRV, arena=ARENA):
         self.items, self.server, self.arena = items, server, arena
-        self.posts, self.fail_post, self.reject = [], False, None
+        self.posts, self.fail_post, self.reject, self.obs = [], False, None, []
 
     def call(self, method, path, json=None, timeout=30):
         if method == "GET":
             assert path == "/remote/replay-duration"
             return {"serverId": self.server, "arenaId": self.arena, "items": self.items}
         assert method == "POST"
+        if path == "/remote/replay-duration/observed":
+            if self.fail_post:
+                raise ConnectionError("central fora do ar")
+            self.obs.append(json["items"])
+            return {"ok": True, "accepted": [i["courtKey"] for i in json["items"]], "ignored": []}
         if self.reject:
             raise CentralRejected(self.reject, "recusado")
         if self.fail_post:
@@ -56,8 +61,9 @@ def state(tmp_path):
     return d
 
 
-def run(client, tool, state):
-    return ld.sync_once(client, tool, state, expected_server_id=SRV, expected_arena_id=ARENA)
+def run(client, tool, state, now=None):
+    rep = ld.sync_once(client, tool, state, expected_server_id=SRV, expected_arena_id=ARENA, now=now)
+    return [r for r in rep if "observed" not in r]            # relatórios de observação são testados à parte
 
 
 def item(key="QUADRA_02", version=1, seconds=30):
@@ -80,7 +86,7 @@ def test_invalid_items_are_ignored_without_touching_the_tool(state):
            {"courtKey": "QUADRA_01", "version": 1, "seconds": 20, "cmd": "rm -rf /"}, item("../../etc", 1, 20), "x", 7]
     tool, client = FakeTool(), FakeClient(bad)
     rep = run(client, tool, state)
-    assert tool.calls == [] and client.posts == []
+    assert not [c for c in tool.calls if c[0] == "set"] and client.posts == []
     assert len(rep) == len(bad) and all("skipped" in r for r in rep)
 
 
@@ -214,3 +220,106 @@ def test_parse_check_accepts_known_shapes(out, number, expected):
 def test_parse_check_rejects_ambiguity(out):
     with pytest.raises(ld.ToolError):
         ld.parse_check(out, "02")
+
+
+# ---------------------------------------------------------------- reconciliação (valor inicial vem do motor, não de suposição)
+def test_initial_observation_reports_real_engine_values_without_orders(state):
+    tool, client = FakeTool({"01": 15, "02": 20}), FakeClient([])
+    ld.sync_once(client, tool, state, expected_server_id=SRV, expected_arena_id=ARENA, now=1000.0)
+    sent = {i["courtKey"]: i["observedS"] for i in client.obs[0]}
+    assert sent == {"QUADRA_01": 15, "QUADRA_02": 20}
+    assert client.posts == [] and [c for c in tool.calls if c[0] == "set"] == []     # só leitura: nada é escrito no motor
+    # sem mudança: não repete; com mudança ou após o prazo: reenvia
+    ld.sync_once(client, tool, state, expected_server_id=SRV, expected_arena_id=ARENA, now=1060.0)
+    assert len(client.obs) == 1
+    tool.values["01"] = 10
+    ld.sync_once(client, tool, state, expected_server_id=SRV, expected_arena_id=ARENA, now=1120.0)
+    assert {i["courtKey"] for i in client.obs[1]} == {"QUADRA_01"}
+    ld.sync_once(client, tool, state, expected_server_id=SRV, expected_arena_id=ARENA, now=1120.0 + ld.OBSERVE_EVERY_S)
+    assert len(client.obs) == 3
+
+
+def test_observation_failure_is_silent_and_retried(state):
+    tool, client = FakeTool(), FakeClient([])
+    client.fail_post = True
+    rep = ld.sync_once(client, tool, state, expected_server_id=SRV, expected_arena_id=ARENA, now=1.0)
+    assert rep[-1]["reported"] is False
+    client.fail_post = False
+    ld.sync_once(client, tool, state, expected_server_id=SRV, expected_arena_id=ARENA, now=2.0)
+    assert len(client.obs) == 1
+
+
+@pytest.mark.parametrize("out,number,expected", [
+    ("Q01=15s\nQ02=20s\n", "02", 20), ("Q01: 15 s | Q02: 30 s", "02", 30), ("q01 15\nq02 10", "01", 15),
+    ("Q01 pre=20 post=0\nQ02 pre=15 post=5", "02", 15),
+])
+def test_parse_check_q01_q02_labels(out, number, expected):
+    assert ld.parse_check(out, number) == expected
+
+
+@pytest.mark.parametrize("out", ["Q01=15s", "Q02=17s", "Q02=20s Q02=30s", "Q012=20s", "XQ02=20s"])
+def test_parse_check_q_labels_reject_wrong_or_ambiguous(out):
+    with pytest.raises(ld.ToolError):
+        ld.parse_check(out, "02")
+
+
+# ---------------------------------------------------------------- formato REAL de --check
+REAL = """=== VERIFICACAO DURACAO DOS REPLAYS ===
+FASE: active
+Q01: fonte íntegra | duração 15s | replay active
+Q02: fonte íntegra | duração 20s | replay active
+replayagora-buffer01.service: active
+replayagora-botoeira01.service: active
+replayagora-buffer02.service: active
+replayagora-botoeira02.service: inactive
+"""
+
+
+def test_real_check_output_each_engine_confirmed_independently():
+    assert ld.parse_check(REAL, "01") == 15 and ld.parse_check(REAL, "02") == 20
+    # botoeira02 inativa é esperado (Arduino e serviço de botoeira compartilhados): não afeta nenhuma quadra
+    assert "botoeira02.service: inactive" in REAL
+
+
+def test_real_check_failures_are_per_court_and_never_guess():
+    dup = REAL + "Q01: fonte íntegra | duração 30s | replay active\n"
+    assert ld.parse_check(dup, "02") == 20                                      # Q02 segue confirmável
+    with pytest.raises(ld.ToolError, match="ambígua"):
+        ld.parse_check(dup, "01")
+    bad = REAL.replace("Q02: fonte íntegra", "Q02: fonte corrompida")
+    assert ld.parse_check(bad, "01") == 15
+    with pytest.raises(ld.ToolError, match="não íntegra"):
+        ld.parse_check(bad, "02")
+    with pytest.raises(ld.ToolError, match="inativo"):
+        ld.parse_check(REAL.replace("20s | replay active", "20s | replay inactive"), "02")
+    with pytest.raises(ld.ToolError, match="fora das opções"):
+        ld.parse_check(REAL.replace("duração 20s", "duração 17s"), "02")
+    with pytest.raises(ld.ToolError, match="não reconhecida"):
+        ld.parse_check(REAL.replace("Q02:", "Q03:"), "02")
+    with pytest.raises(ld.ToolError):
+        ld.parse_check(REAL.replace("Q01: fonte íntegra | duração 15s | replay active\n", ""), "01")
+    assert ld.parse_check(REAL.replace("íntegra", "integra"), "02") == 20      # sem acentos também
+
+
+def test_real_format_is_preferred_over_generic_fallback():
+    mixed = REAL + "Q02=30s\n"                                                   # lixo genérico não confunde o formato real
+    assert ld.parse_check(mixed, "02") == 20
+    assert ld.COURT_NUMBERS == {"QUADRA_01": "01", "QUADRA_02": "02"}
+
+
+def test_wrapper_end_to_end_with_real_format_stub(tmp_path):
+    script = make_script(tmp_path, """import sys, json, pathlib
+st = pathlib.Path(__file__).with_name("state.json")
+d = json.loads(st.read_text()) if st.exists() else {"01": 15, "02": 20}
+if sys.argv[1] == "--set":
+    d[sys.argv[2]] = int(sys.argv[3]); st.write_text(json.dumps(d))
+elif sys.argv[1] == "--check":
+    print("=== VERIFICACAO DURACAO DOS REPLAYS ===\\nFASE: active")
+    for n in ("01", "02"):
+        print("Q%s: fonte íntegra | duração %ds | replay active" % (n, d[n]))
+    print("replayagora-botoeira02.service: inactive")
+""")
+    tool = ld.ReplayTempoTool(str(script), sys.executable)
+    assert (tool.check("01"), tool.check("02")) == (15, 20)
+    tool.set("02", 30)
+    assert (tool.check("01"), tool.check("02")) == (15, 30)

@@ -50,11 +50,11 @@ def result(client, world, key, version, seconds, ok=True, observed=None, error=N
                        json={"version": version, "requestedS": seconds, "ok": ok, "observedS": observed, "error": error})
 
 
-def test_default_is_15_only_when_nothing_configured(client, world, H):
+def test_nothing_is_presumed_before_the_engine_value_is_read(client, world, H):
     _, courts = link(client, world)
     d = getd(client, H("a_admin_arena"), world.A.id, courts[1]).json()
-    assert (d["seconds"], d["state"], d["configured"], d["version"], d["appliedS"]) == (15, "default", False, 0, None)
-    assert d["options"] == [10, 15, 20, 30] and d["linked"] is True
+    assert (d["seconds"], d["state"], d["source"], d["configured"], d["version"], d["appliedS"]) == (None, "unverified", "none", False, 0, None)
+    assert d["defaultS"] == 15 and d["options"] == [10, 15, 20, 30] and d["linked"] is True      # 15 só como padrão do produto, não como valor atual
 
 
 def test_only_allowed_values_and_strict_types(client, world, H):
@@ -98,12 +98,12 @@ def test_change_is_scoped_to_one_court_and_audited(client, world, H):
     lst = client.get(f"/api/arena/{aid}/replay-durations", headers=h).json()
     assert lst["canEdit"] is True
     by = {c["number"]: c for c in lst["courts"]}
-    assert (by[1]["seconds"], by[1]["state"]) == (15, "default") and (by[2]["seconds"], by[2]["state"]) == (20, "pending")
+    assert (by[1]["seconds"], by[1]["state"]) == (None, "unverified") and (by[2]["seconds"], by[2]["state"]) == (20, "pending")
     assert client.get(f"/api/arena/{aid}/replay-durations", headers=H("a_op_arena")).json()["canEdit"] is False
     db = SessionLocal()
     rows = db.query(AuditLog).filter_by(action="court.replay_duration.set").all()
     assert len(rows) == 1 and rows[0].resource_id == courts[2] and rows[0].arena_id == aid and rows[0].actor_id == world.uid["a_admin"]
-    assert '"seconds": 20' in rows[0].changed_fields
+    assert '"requested": 20' in rows[0].changed_fields
     db.close()
 
 
@@ -215,3 +215,190 @@ def test_agent_isolation_between_arenas(client, world, H):
     assert result(client, world, "A_02", 1, 20, True, observed=20, tag="B").status_code == 404
     assert getd(client, H("a_admin_arena"), world.A.id, ca[1]["id"]).json()["state"] == "pending"
     assert client.get(REMOTE + "/replay-duration").status_code == 401                  # sem credencial
+
+
+# ---------------------------------------------------------------- modelagem corrigida: desacoplamento de court_settings.pre_s/post_s
+def observed(client, world, items, tag="A"):
+    return client.post(REMOTE + "/replay-duration/observed", headers=ah(world, tag), json={"items": items})
+
+
+def settings_of(courts):
+    db = SessionLocal()
+    try:
+        return {n: (cs.pre_s, cs.post_s, cs.row_version, cs.server_id) for n, cid in courts.items() for cs in [db.get(CourtSetting, cid)]}
+    finally:
+        db.close()
+
+
+def seed_portal_dev_values(courts):
+    """Q1: pre=20/post=0; Q2: pre=15/post=5 (valores do Portal Dev no stage)."""
+    db = SessionLocal()
+    for n, (pre, post) in {1: (20.0, 0.0), 2: (15.0, 5.0)}.items():
+        cs = db.get(CourtSetting, courts[n])
+        cs.pre_s, cs.post_s = pre, post
+    db.commit()
+    db.close()
+
+
+def test_gestao_never_touches_portal_dev_pre_post_or_row_version(client, world, H):
+    _, courts = link(client, world)
+    seed_portal_dev_values(courts)
+    before = settings_of(courts)
+    h, aid = H("a_admin_arena"), world.A.id
+    for cid, secs in ((courts[1], 15), (courts[2], 20), (courts[1], 30), (courts[2], 10)):
+        assert put(client, h, aid, cid, secs).status_code == 200
+    assert settings_of(courts) == before                                # pre_s, post_s, row_version e servidor intactos
+    db = SessionLocal()
+    snap = __import__("app.remote_config", fromlist=["x"]).build_snapshot(db, db.get(LocalServer, link_srv(db, courts)))
+    rep = {c["label"]: c["replay"] for c in snap["courts"]}
+    assert {(r["preS"], r["postS"]) for r in rep.values()} == {(20.0, 0.0), (15.0, 5.0)}      # snapshot do Portal Dev inalterado
+    db.close()
+
+
+def link_srv(db, courts):
+    return db.get(CourtSetting, courts[1]).server_id
+
+
+def test_portal_dev_update_does_not_overwrite_or_revert_duration(client, world, H):
+    _, courts = link(client, world)
+    seed_portal_dev_values(courts)
+    h, aid = H("a_admin_arena"), world.A.id
+    put(client, h, aid, courts[2], 30)
+    agent_items(client, world)
+    assert result(client, world, "A_02", 1, 30, True, observed=30).status_code == 200
+    root = H("root")
+    cs = settings_of(courts)[2]
+    r = client.put(f"/api/platform/courts/{courts[2]}/settings", headers=root,
+                   json={"expectedVersion": cs[2], "serverId": cs[3], "preS": 25, "postS": 3})
+    assert r.status_code == 200, r.text
+    d = getd(client, h, aid, courts[2]).json()
+    assert (d["state"], d["seconds"], d["appliedS"], d["version"]) == ("applied", 30, 30, 1)      # Portal Dev não reverte
+    assert agent_items(client, world)["items"] == []                                               # nem gera ordem nova
+    db = SessionLocal()
+    assert (db.get(CourtSetting, courts[2]).pre_s, db.get(CourtSetting, courts[2]).post_s) == (25.0, 3.0)   # e a Gestão não desfaz o Portal Dev
+    db.close()
+    # nova alteração na Gestão depois do Portal Dev continua sem mexer em pre/post
+    put(client, h, aid, courts[2], 20)
+    db = SessionLocal()
+    assert (db.get(CourtSetting, courts[2]).pre_s, db.get(CourtSetting, courts[2]).post_s) == (25.0, 3.0)
+    db.close()
+
+
+def test_initial_reconciliation_reads_engine_without_creating_orders(client, world, H):
+    _, courts = link(client, world)
+    h, aid = H("a_admin_arena"), world.A.id
+    r = observed(client, world, [{"courtKey": "A_01", "observedS": 15}, {"courtKey": "A_02", "observedS": 20}])
+    assert r.status_code == 200 and r.json()["accepted"] == ["A_01", "A_02"]
+    d1, d2 = getd(client, h, aid, courts[1]).json(), getd(client, h, aid, courts[2]).json()
+    assert (d1["state"], d1["seconds"], d1["observedS"], d1["source"]) == ("observed", 15, 15, "observed")
+    assert (d2["state"], d2["seconds"], d2["configured"], d2["appliedS"], d2["version"]) == ("observed", 20, False, None, 0)
+    assert agent_items(client, world)["items"] == []                    # leitura não vira ordem
+    # primeira alteração vinda da Gestão parte da versão 0 da observação
+    assert put(client, h, aid, courts[2], 30, expectedVersion=0).json()["version"] == 1
+    assert getd(client, h, aid, courts[2]).json()["observedS"] == 20    # observação preservada até o agente confirmar
+    # observar o MESMO valor pedido não confirma nada: só o resultado do agente aplica
+    observed(client, world, [{"courtKey": "A_02", "observedS": 30}])
+    d = getd(client, h, aid, courts[2]).json()
+    assert d["state"] == "pending" and d["appliedS"] is None
+    agent_items(client, world)
+    assert result(client, world, "A_02", 1, 30, True, observed=30).json()["status"] == "applied"
+
+
+def test_drift_is_flagged_and_does_not_change_state(client, world, H):
+    _, courts = link(client, world)
+    h, aid = H("a_admin_arena"), world.A.id
+    put(client, h, aid, courts[1], 20)
+    agent_items(client, world)
+    result(client, world, "A_01", 1, 20, True, observed=20)
+    assert getd(client, h, aid, courts[1]).json()["drift"] is False
+    observed(client, world, [{"courtKey": "A_01", "observedS": 15}])      # alguém mexeu no motor localmente
+    d = getd(client, h, aid, courts[1]).json()
+    assert d["drift"] is True and d["state"] == "applied" and d["appliedS"] == 20 and d["observedS"] == 15
+
+
+def test_observation_validation_and_isolation(client, world, H):
+    _, ca = link(client, world, "A")
+    _, cb = link(client, world, "B")
+    r = observed(client, world, [{"courtKey": "A_01", "observedS": 17}, {"courtKey": "B_01", "observedS": 20}, {"courtKey": "X_99", "observedS": 20}])
+    assert r.json()["accepted"] == [] and len(r.json()["ignored"]) == 3
+    for bad in ({"courtKey": "A_01", "observedS": "20"}, {"courtKey": "A_01", "observedS": 20.0}, {"courtKey": "A_01", "observedS": True},
+                {"courtKey": "A_01", "observedS": 20, "cmd": "x"}):
+        assert observed(client, world, [bad]).status_code == 422
+    assert observed(client, world, [{"courtKey": "A_01", "observedS": 20}] * 9).status_code == 422
+    assert observed(client, world, [{"courtKey": "A_01", "observedS": 20}], tag="B").json()["accepted"] == []   # agente B não observa quadra da A
+    assert client.post(REMOTE + "/replay-duration/observed", json={"items": []}).status_code == 401
+    assert getd(client, H("a_admin_arena"), world.A.id, ca[1]).json()["state"] == "unverified"
+    assert getd(client, H("b_admin_arena"), world.B.id, cb[1]).json()["state"] == "unverified"
+
+
+def test_courts_are_isolated_from_each_other_in_orders_and_observation(client, world, H):
+    _, courts = link(client, world)
+    h, aid = H("a_admin_arena"), world.A.id
+    observed(client, world, [{"courtKey": "A_01", "observedS": 15}, {"courtKey": "A_02", "observedS": 20}])
+    put(client, h, aid, courts[2], 30)
+    agent_items(client, world)
+    result(client, world, "A_02", 1, 30, True, observed=30)
+    d1 = getd(client, h, aid, courts[1]).json()
+    assert (d1["state"], d1["seconds"], d1["version"]) == ("observed", 15, 0)
+    db = SessionLocal()
+    assert db.query(CourtReplayDuration).filter_by(court_id=courts[1]).one().requested_s is None
+    db.close()
+
+
+def test_concurrent_changes_never_reuse_a_version(client, world, H):
+    from app import replay_duration as rdmod
+    from fastapi import HTTPException
+    _, courts = link(client, world)
+    observed(client, world, [{"courtKey": "A_01", "observedS": 15}])
+    s1, s2 = SessionLocal(), SessionLocal()
+    try:
+        c1, c2 = s1.get(Court, courts[1]), s2.get(Court, courts[1])
+        stale = s2.get(CourtReplayDuration, courts[1])            # s2 leu a linha (versão 0) ANTES do commit de s1
+        assert stale.version == 0
+        rdmod.request_change(s1, c1, 20, "u1")
+        s1.commit()
+        try:
+            rdmod.request_change(s2, c2, 30, "u2")                # compare-and-swap na versão 0 já superada
+            raise AssertionError("deveria conflitar")
+        except HTTPException as e:
+            assert e.status_code == 409 and e.detail["code"] == "version_conflict"
+    finally:
+        s1.close()
+        s2.close()
+    db = SessionLocal()
+    row = db.get(CourtReplayDuration, courts[1])
+    assert (row.version, row.requested_s) == (1, 20)
+    db.close()
+
+
+def test_threads_racing_on_the_same_court_produce_distinct_versions(client, world, H):
+    import threading
+    _, courts = link(client, world)
+    h, aid = H("a_admin_arena"), world.A.id
+    codes = []
+
+    def go(sec):
+        codes.append(put(client, h, aid, courts[1], sec).status_code)
+    ts = [threading.Thread(target=go, args=(s,)) for s in (10, 20, 30, 15)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert set(codes) <= {200, 409} and 200 in codes
+    db = SessionLocal()
+    row = db.get(CourtReplayDuration, courts[1])
+    assert row.version == codes.count(200) and row.state == "pending" and row.requested_s in (10, 15, 20, 30)
+    db.close()
+
+
+def test_order_is_not_delivered_if_court_moved_to_another_server(client, world, H):
+    _, courts = link(client, world)
+    put(client, H("a_admin_arena"), world.A.id, courts[2], 30)
+    db = SessionLocal()
+    other = LocalServer(arena_id=world.A.id, name="srv-outro")
+    db.add(other)
+    db.flush()
+    db.get(CourtSetting, courts[2]).server_id = other.id               # Portal Dev move a quadra
+    db.commit()
+    db.close()
+    assert agent_items(client, world)["items"] == []
+    assert result(client, world, "A_02", 1, 30, True, observed=30).status_code == 404
+    assert getd(client, H("a_admin_arena"), world.A.id, courts[2]).json()["state"] == "pending"

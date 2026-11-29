@@ -149,7 +149,8 @@ def replay_duration_pending(ag: ArenaAgent = Depends(bound), db: Session = Depen
                     CourtReplayDuration.state.in_(("pending", "delivered"))).order_by(Court.number).all())
     items, now = [], utcnow()
     for row, court in rows:
-        if not rdur.valid_seconds(row.requested_s):
+        cur = rdur.court_server(db, court)           # o vínculo ATUAL (Portal Dev) manda: quadra movida de servidor não recebe ordem antiga
+        if row.requested_s is None or not rdur.valid_seconds(row.requested_s) or not cur or cur.id != s.id:
             continue
         if row.state == "pending":
             row.state, row.delivered_at = "delivered", now
@@ -157,6 +158,39 @@ def replay_duration_pending(ag: ArenaAgent = Depends(bound), db: Session = Depen
     db.commit()
     return Response(json.dumps({"serverId": s.id, "arenaId": s.arena_id, "items": items}), media_type="application/json",
                     headers={"Cache-Control": "no-store"})
+
+
+class ObservedItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    courtKey: str = Field(min_length=1, max_length=60)
+    observedS: StrictInt
+
+
+class ObservedIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    items: list[ObservedItem] = Field(max_length=8)
+
+
+@router.post("/replay-duration/observed")
+def replay_duration_observed(body: ObservedIn, ag: ArenaAgent = Depends(bound), db: Session = Depends(get_db)):
+    """Leitura do motor (`--check`) informada pelo agente para RECONCILIAR o valor inicial/deriva.
+
+    Só registra o que o motor tem; não cria pedido, não confirma, não muda estado/versão de pedido e nunca toca court_settings.
+    Quadra de outro servidor/arena ou valor fora de 10/15/20/30 é ignorado e listado em `ignored`."""
+    s = _server(db, ag)
+    accepted, ignored = [], []
+    for it in body.items:
+        court = db.query(Court).filter_by(arena_id=s.arena_id, local_court_key=it.courtKey).first()
+        cur = rdur.court_server(db, court) if court else None
+        if not court or not cur or cur.id != s.id:
+            ignored.append({"courtKey": it.courtKey, "reason": "quadra não vinculada a este servidor"})
+        elif not rdur.valid_seconds(it.observedS):
+            ignored.append({"courtKey": it.courtKey, "reason": "valor fora das opções 10/15/20/30"})
+        else:
+            rdur.record_observation(db, court, s, it.observedS)
+            accepted.append(it.courtKey)
+    db.commit()
+    return {"ok": True, "accepted": accepted, "ignored": ignored}
 
 
 @router.post("/replay-duration/{court_key}/result")
@@ -167,7 +201,8 @@ def replay_duration_result(court_key: str, body: DurationResult, ag: ArenaAgent 
     s = _server(db, ag)
     court = db.query(Court).filter_by(arena_id=s.arena_id, local_court_key=court_key).first()
     row = db.get(CourtReplayDuration, court.id) if court else None
-    if not row or row.server_id != s.id:
+    cur = rdur.court_server(db, court) if court else None
+    if not row or row.requested_s is None or row.server_id != s.id or not cur or cur.id != s.id:
         raise HTTPException(404, {"code": "not_found", "message": "pedido de duração não encontrado para este servidor"})
     if body.version != row.version:
         raise HTTPException(409, {"code": "stale_version", "message": "versão substituída por um pedido mais novo; resultado ignorado",

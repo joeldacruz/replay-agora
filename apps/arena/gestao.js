@@ -152,16 +152,18 @@ export async function dadosArena(ctx) {
 
 // ------------------------------------------------------------------ duração do replay por quadra
 const DUR_STATE = {
-  default: ['Padrão', ''], pending: ['Aguardando servidor', 'warn'], delivered: ['Aplicando…', 'warn'],
+  unverified: ['Não confirmada', ''], observed: ['Lida no servidor', ''], pending: ['Aguardando servidor', 'warn'], delivered: ['Aplicando…', 'warn'],
   applied: ['Aplicado', 'ok'], failed: ['Falhou', 'bad'],
 };
 function durationNote(d) {
   if (!d.linked) return 'Quadra ainda não vinculada ao servidor local. Peça à equipe técnica.';
-  if (d.state === 'default') return `Padrão de ${d.defaultS} s. Nenhuma duração foi enviada ao servidor desta quadra.`;
+  const drift = d.drift ? ` Atenção: o servidor está usando ${d.observedS} s, diferente do confirmado.` : '';
+  if (d.state === 'unverified') return `Duração atual ainda não lida do servidor (padrão do produto: ${d.defaultS} s). Escolha um valor para enviar.`;
+  if (d.state === 'observed') return `O servidor informa ${d.observedS} s. Nada foi enviado pela Gestão; escolha um valor para alterar.`;
   if (d.state === 'pending' || d.state === 'delivered') return d.waitingForAgent
     ? 'Servidor da arena sem conexão: o pedido fica guardado e será aplicado quando ele reconectar.'
     : 'Pedido enviado. Ainda não confirmado pelo servidor da arena.';
-  if (d.state === 'applied') return `Confirmado pelo servidor: ${d.appliedS} s. Vale a partir do próximo acionamento; replays antigos não mudam.`;
+  if (d.state === 'applied') return `Confirmado pelo servidor: ${d.appliedS} s. Vale a partir do próximo acionamento; replays antigos não mudam.${drift}`;
   return `Não foi possível aplicar${d.error ? ': ' + d.error : ''}. O valor anterior segue valendo no servidor.`;
 }
 function duracaoReplay(ctx, data) {
@@ -173,7 +175,7 @@ function duracaoReplay(ctx, data) {
       const chips = el('div', { class: 'g-chips', role: 'radiogroup', 'aria-label': 'Duração de ' + d.label },
         d.options.map((s) => el('button', { class: 'g-chip' + (d.seconds === s ? ' is-on' : ''), type: 'button', role: 'radio',
           'aria-checked': String(d.seconds === s), disabled: !state.canEdit || !d.linked, onclick: guard(async () => {
-            if (d.seconds === s && d.state !== 'failed') return;
+            if (d.seconds === s && ['pending', 'delivered', 'applied'].includes(d.state)) return;
             if (!await confirmSheet(`Aplicar ${s} s na ${d.label}? A mudança vale a partir do próximo acionamento, só depois da confirmação do servidor.`, 'Aplicar')) return;
             await ctx.api.put(`${ctx.base()}/courts/${d.courtId}/replay-duration`, { seconds: s, expectedVersion: d.version });
             toast('Pedido enviado ao servidor da arena'); refresh();

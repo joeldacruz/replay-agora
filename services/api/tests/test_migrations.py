@@ -73,3 +73,24 @@ def test_0011_preserves_users_arenas_and_memberships():
     assert alembic(url, "downgrade", "0010").returncode == 0
     with eng.begin() as c:
         assert c.execute(text("SELECT COUNT(*) FROM users")).scalar() == 2
+
+
+def test_0015_keeps_0014_rows_and_downgrade_only_drops_observation_rows():
+    from sqlalchemy import text
+    url = f"sqlite:///{tempfile.mkdtemp()}/m15.db"
+    assert alembic(url, "upgrade", "0014").returncode == 0
+    eng = create_engine(url)
+    ins = ("INSERT INTO court_replay_durations(court_id,arena_id,server_id,version,requested_s,state,requested_at,applied_version) "
+           "VALUES(:c,'a1','s1',:v,:r,:st,CURRENT_TIMESTAMP,0)")
+    with eng.begin() as c:
+        c.execute(text(ins), {"c": "c1", "v": 3, "r": 20, "st": "applied"})
+    assert alembic(url, "upgrade", "0015").returncode == 0
+    with eng.begin() as c:
+        assert c.execute(text("SELECT requested_s, version, observed_s FROM court_replay_durations WHERE court_id='c1'")).one() == (20, 3, None)
+        c.execute(text("INSERT INTO court_replay_durations(court_id,arena_id,server_id,version,requested_s,state,requested_at,applied_version,observed_s) "
+                       "VALUES('c2','a1','s1',0,NULL,'observed',CURRENT_TIMESTAMP,0,15)"))
+    assert alembic(url, "downgrade", "0014").returncode == 0
+    with eng.begin() as c:
+        rows = c.execute(text("SELECT court_id, requested_s FROM court_replay_durations")).all()
+    assert rows == [("c1", 20)]                                   # pedido preservado; só a leitura do motor (c2) é descartada
+    assert alembic(url, "upgrade", "head").returncode == 0

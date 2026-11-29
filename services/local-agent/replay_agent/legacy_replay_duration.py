@@ -21,7 +21,7 @@ from pathlib import Path
 
 OPTIONS = (10, 15, 20, 30)
 # Lista fechada: chave local da quadra na central -> número usado pela ferramenta instalada.
-COURT_NUMBERS = {"QUADRA_01": "01", "QUADRA_02": "02", "REPLAY_01": "01", "REPLAY_02": "02"}
+COURT_NUMBERS = {"QUADRA_01": "01", "QUADRA_02": "02"}      # local_court_key reais confirmados no banco da arena
 DEFAULT_TOOL = "/home/replayadmin/replay-tempo/replay_tempo_quadras.py"
 _MAX_OUT = 64 * 1024
 
@@ -67,11 +67,45 @@ class ReplayTempoTool:
         return parse_check(self._run("--check"), number)
 
 
-_LINE = re.compile(r"(?i)\b(?:quadra|q|replay)[\s_\-]*0?([12])\b[^\n\d]{0,40}?\b(10|15|20|30)\b\s*(?:s|seg|segundos)?\b")
+# Aceita rótulos "Q01", "Q01:", "Q01=15s", "Quadra 02: 20 segundos", "REPLAY_02 20" (mais de uma quadra por linha também).
+_LINE = re.compile(r"(?i)(?<![A-Za-z0-9])(?:quadra|q|replay)[\s_\-]*0?([12])(?!\d)[^\n\d]{0,40}?(?<!\d)(10|15|20|30)(?!\d)")
+
+
+# Formato REAL de `--check` (uma linha por motor; os serviços de botoeira/buffer são ignorados — as duas quadras compartilham
+# o Arduino e o replayagora-botoeira01.service, então 'replayagora-botoeira02.service: inactive' é esperado):
+#   Q01: fonte íntegra | duração 15s | replay active
+_REAL = re.compile(r"^\s*Q0([12])\s*:\s*fonte\s+(.+?)\s*\|\s*dura(?:ç|c)(?:ã|a)o\s+(\d{1,3})\s*s\s*\|\s*replay\s+(\S+)\s*$", re.I)
+
+
+def _plain(text: str) -> str:
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c)).lower().strip()
 
 
 def parse_check(output: str, number: str) -> int:
-    """Extrai a duração da quadra `number` ('01'|'02') da saída de `--check`. Exatamente um valor válido, senão ToolError."""
+    """Extrai a duração da quadra `number` ('01'|'02') da saída de `--check`, confirmando cada motor INDEPENDENTEMENTE.
+
+    1) Formato real (linha `Qnn: fonte íntegra | duração NNs | replay active`): exige exatamente UMA linha da quadra
+       (duplicada => ambígua), fonte íntegra, duração em 10/15/20/30 e replay `active`. Linhas de outra quadra, de serviços
+       e `FASE:` não influenciam este resultado.
+    2) Sem linhas no formato real: JSON ou rótulos genéricos (`Q01=15s`, `Quadra 02: 20 segundos`), com a mesma exigência de
+       um único valor válido. Qualquer outra coisa => ToolError (nunca chuta).
+    """
+    lines = [m for m in (_REAL.match(l) for l in output.splitlines()) if m]
+    if lines:
+        mine = [m for m in lines if m.group(1) == number.lstrip("0")]
+        if not mine:
+            raise ToolError("saída de --check não reconhecida")
+        if len(mine) != 1:
+            raise ToolError("saída de --check ambígua: quadra repetida")
+        _, fonte, secs, replay = mine[0].groups()
+        if _plain(fonte) != "integra":
+            raise ToolError("fonte de configuração não íntegra")
+        if int(secs) not in OPTIONS:
+            raise ToolError("duração fora das opções 10/15/20/30")
+        if replay.lower() != "active":
+            raise ToolError("motor da quadra inativo")
+        return int(secs)
     try:
         data = json.loads(output)
     except ValueError:
@@ -135,7 +169,10 @@ def _valid_item(item, court_numbers) -> tuple[str, int, int]:
     return key, version, seconds
 
 
-def sync_once(client, tool, state_dir, *, expected_server_id: str, expected_arena_id: str, court_numbers=None) -> list[dict]:
+OBSERVE_EVERY_S = 6 * 3600
+
+
+def sync_once(client, tool, state_dir, *, expected_server_id: str, expected_arena_id: str, court_numbers=None, now=None) -> list[dict]:
     """Um ciclo. Retorna um relatório por item. Idempotente e seguro para repetição/queda no meio.
 
     Recibo local por quadra (0600): última versão aplicada/relatada e se o relatório à central está pendente. Se a resposta à
@@ -200,7 +237,38 @@ def sync_once(client, tool, state_dir, *, expected_server_id: str, expected_aren
             receipts[key] = rec
             _save(receipt_path, receipts)
             reports.append(_report(client, key, rec, receipts, receipt_path))
+        reports.extend(_observe(client, tool, numbers, receipts, receipt_path, now))
     return reports
+
+
+def _observe(client, tool, numbers: dict, receipts: dict, path: Path, now=None) -> list[dict]:
+    """Informa à central o valor que o motor TEM hoje (reconciliação inicial e deriva). Não é confirmação de pedido."""
+    import time
+    ts = now if now is not None else time.time()
+    last = receipts.get("_observed") if isinstance(receipts.get("_observed"), dict) else {}
+    cache, items = {}, []
+    for key, number in numbers.items():
+        if number not in cache:
+            try:
+                cache[number] = tool.check(number)
+            except ToolError:
+                cache[number] = None
+        value = cache[number]
+        prev = last.get(key) if isinstance(last.get(key), dict) else {}
+        if type(value) is int and value in OPTIONS and (prev.get("s") != value or ts - prev.get("t", 0) >= OBSERVE_EVERY_S):
+            items.append({"courtKey": key, "observedS": value})
+    if not items:
+        return []
+    try:
+        resp = client.call("POST", "/remote/replay-duration/observed", json={"items": items[:8]})
+    except Exception:
+        return [{"observed": [i["courtKey"] for i in items], "reported": False}]
+    for it in items[:8]:
+        last[it["courtKey"]] = {"s": it["observedS"], "t": ts}
+    receipts["_observed"] = last
+    _save(path, receipts)
+    return [{"observed": [i["courtKey"] for i in items[:8]], "reported": True,
+             "accepted": (resp or {}).get("accepted", []) if isinstance(resp, dict) else []}]
 
 
 def _report(client, key: str, rec: dict, receipts: dict, path: Path) -> dict:

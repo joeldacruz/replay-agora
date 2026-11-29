@@ -1,12 +1,14 @@
-"""Duração do replay por quadra: regras de negócio compartilhadas pela API da Gestão e pelo contrato do agente.
+"""Duração do replay do motor LEGADO por quadra: regras compartilhadas pela API da Gestão e pelo contrato do agente.
 
-Valor desejado = `court_settings.pre_s` (fonte única). Estado da sincronização = `court_replay_durations`.
-Só o AGENTE confirma 'applied' (ver routers/agent_remote.py); a Gestão apenas pede.
+`court_replay_durations` é o único dono do valor. `court_settings.pre_s/post_s` (Portal Dev / AgentService) NÃO são tocados:
+no motor legado a duração é a janela inteira ANTES do acionamento (segmentos já gravados até D s; não há parte posterior),
+enquanto no AgentService o clipe é [t0-pre_s, t0+post_s]. São grandezas diferentes, então não compartilham campo.
+Só o AGENTE confirma 'applied'; a Gestão apenas pede.
 """
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
-from . import audit, capacity, remote_config as rc
+from . import audit, remote_config as rc
 from .db import utcnow
 from .models import (REPLAY_DURATION_DEFAULT, REPLAY_DURATION_OPTIONS, Court, CourtReplayDuration, CourtSetting, LocalServer)
 
@@ -22,33 +24,40 @@ def valid_seconds(v) -> bool:
 
 
 def court_server(db: Session, court: Court) -> LocalServer | None:
+    """Servidor ATUAL da quadra (leitura do vínculo feito no Portal Dev; nunca escreve em court_settings)."""
     cs = db.get(CourtSetting, court.id)
     srv = db.get(LocalServer, cs.server_id) if cs and cs.server_id else None
-    # defesa em profundidade: servidor TEM de ser da mesma arena da quadra
-    if srv and (srv.arena_id != court.arena_id or srv.status == "revoked"):
+    if srv and (srv.arena_id != court.arena_id or srv.status == "revoked"):   # defesa em profundidade
         return None
     return srv
 
 
 def describe(db: Session, court: Court, now=None) -> dict:
     now = now or utcnow()
-    cs = db.get(CourtSetting, court.id)
     row = db.get(CourtReplayDuration, court.id)
     srv = court_server(db, court)
-    pre = cs.pre_s if cs else REPLAY_DURATION_DEFAULT
-    effective = int(pre) if float(pre).is_integer() else pre      # valor não inteiro (Portal Dev) é exibido como inválido
-    state = row.state if row else "default"
     agent_state = rc.server_state(db, srv, now) if srv else "no_server"
+    if row is None:
+        state, seconds, source = "unverified", None, "none"
+    elif row.requested_s is None:
+        state, seconds, source = "observed", row.observed_s, "observed"
+    else:
+        state, seconds, source = row.state, row.requested_s, "requested"
+    applied_ok = bool(row and row.state == "applied" and row.applied_version == row.version)
+    drift = bool(applied_ok and row.observed_s is not None and row.observed_s != row.applied_s)
+    pending = bool(row and row.state in ("pending", "delivered") and row.requested_s is not None)
     return {
         "courtId": court.id, "label": court.label, "number": court.number, "localCourtKey": court.local_court_key,
         "options": list(REPLAY_DURATION_OPTIONS), "defaultS": REPLAY_DURATION_DEFAULT,
-        "seconds": effective, "configured": row is not None, "valid": valid_seconds(effective),
+        "seconds": seconds, "source": source, "valid": seconds is None or valid_seconds(seconds), "configured": bool(row and row.requested_s is not None),
         "version": row.version if row else 0, "state": state,
-        "appliedS": row.applied_s if row and row.state == "applied" and row.applied_version == row.version else None,
-        "appliedAt": row.applied_at.isoformat() + "Z" if row and row.applied_at and row.state == "applied" else None,
-        "requestedAt": row.requested_at.isoformat() + "Z" if row else None,
+        "observedS": row.observed_s if row else None, "observedAt": row.observed_at.isoformat() + "Z" if row and row.observed_at else None,
+        "drift": drift,
+        "appliedS": row.applied_s if applied_ok else None,
+        "appliedAt": row.applied_at.isoformat() + "Z" if applied_ok and row.applied_at else None,
+        "requestedAt": row.requested_at.isoformat() + "Z" if row and row.requested_s is not None else None,
         "error": row.error if row and row.state == "failed" else None,
-        "linked": srv is not None, "agent": agent_state, "waitingForAgent": (row is not None and row.state in ("pending", "delivered") and agent_state in OFFLINE_WARN),
+        "linked": srv is not None, "agent": agent_state, "waitingForAgent": pending and agent_state in OFFLINE_WARN,
         "nextTrigger": "A alteração vale a partir do próximo acionamento após a confirmação do agente.",
     }
 
@@ -57,22 +66,26 @@ def request_change(db: Session, court: Court, seconds, actor_id: str | None, exp
     if not valid_seconds(seconds):
         raise err(422, "invalid_duration", "Duração inválida. Use 10, 15, 20 ou 30 segundos.", options=list(REPLAY_DURATION_OPTIONS))
     srv = court_server(db, court)
-    if not srv or not db.get(CourtSetting, court.id):
+    if not srv:
         raise err(409, "court_not_linked", "Esta quadra ainda não está vinculada a um servidor local ativo. Peça à equipe técnica (Portal).")
     if court.status != "active":
         raise err(409, "court_inactive", "A quadra precisa estar ativa para receber a nova duração.")
-    cs = db.get(CourtSetting, court.id)
     row = db.get(CourtReplayDuration, court.id)
     if expected_version is not None and expected_version != (row.version if row else 0):
         raise err(409, "version_conflict", "A configuração mudou desde que você abriu a tela. Recarregue.", currentVersion=row.version if row else 0)
-    before = {"seconds": cs.pre_s, "state": row.state if row else "default", "version": row.version if row else 0}
+    before = {"requested": row.requested_s if row else None, "observed": row.observed_s if row else None,
+              "state": row.state if row else "unverified", "version": row.version if row else 0}
     now = utcnow()
-    if row and row.requested_s == seconds and row.state in ("pending", "delivered", "applied") and cs.pre_s == seconds:
+    if row and row.requested_s == seconds and row.state in ("pending", "delivered", "applied") and row.server_id == srv.id:
         return {**describe(db, court, now), "unchanged": True}          # repetição idempotente: nenhuma nova ordem
     if row is None:
-        row = CourtReplayDuration(court_id=court.id, arena_id=court.arena_id, server_id=srv.id, version=1, requested_s=seconds,
-                                  state="pending", requested_by=actor_id, requested_at=now)
-        db.add(row)
+        db.add(CourtReplayDuration(court_id=court.id, arena_id=court.arena_id, server_id=srv.id, version=1, requested_s=seconds,
+                                   state="pending", requested_by=actor_id, requested_at=now))
+        try:
+            db.flush()
+        except Exception:                                                  # corrida: outro pedido criou a linha primeiro
+            db.rollback()
+            raise err(409, "version_conflict", "Outra alteração foi feita ao mesmo tempo. Recarregue.")
     else:
         # compare-and-swap: dois pedidos simultâneos não geram a mesma versão nem se sobrescrevem em silêncio
         n = (db.query(CourtReplayDuration).filter_by(court_id=court.id, version=row.version)
@@ -81,11 +94,21 @@ def request_change(db: Session, court: Court, seconds, actor_id: str | None, exp
                      synchronize_session=False))
         if n != 1:
             raise err(409, "version_conflict", "Outra alteração foi feita ao mesmo tempo. Recarregue.")
-        db.refresh(row)
-    cs.pre_s = float(seconds)
-    cs.row_version += 1
-    cs.updated_at = now
+        db.expire(row)
+    new_version = db.get(CourtReplayDuration, court.id).version
     audit.record(db, actor_id, court.arena_id, "court.replay_duration.set", "court", court.id,
-                 {"before": before, "after": {"seconds": seconds, "version": row.version}, "serverId": srv.id})
+                 {"before": before, "after": {"requested": seconds, "version": new_version}, "serverId": srv.id})
     db.flush()
     return describe(db, court, now)
+
+
+def record_observation(db: Session, court: Court, server: LocalServer, seconds: int, now=None) -> str:
+    """Leitura do motor informada pelo agente. NÃO cria pedido, NÃO confirma e NÃO altera estado/versão de pedido existente."""
+    now = now or utcnow()
+    row = db.get(CourtReplayDuration, court.id)
+    if row is None:
+        db.add(CourtReplayDuration(court_id=court.id, arena_id=court.arena_id, server_id=server.id, version=0, requested_s=None,
+                                   state="observed", requested_at=now, observed_s=seconds, observed_at=now))
+        return "created"
+    row.observed_s, row.observed_at = seconds, now
+    return "updated"

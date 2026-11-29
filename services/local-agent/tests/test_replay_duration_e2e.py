@@ -19,7 +19,12 @@ d = json.loads(st.read_text()) if st.exists() else {"01": 15, "02": 20}
 if sys.argv[1] == "--set":
     d[sys.argv[2]] = int(sys.argv[3]); st.write_text(json.dumps(d))
 elif sys.argv[1] == "--check":
-    print("Quadra 01: %d segundos" % d["01"]); print("Quadra 02: %d segundos" % d["02"])
+    print("=== VERIFICACAO DURACAO DOS REPLAYS ===")
+    print("FASE: active")
+    for n in ("01", "02"):
+        print("Q%s: fonte íntegra | duração %ds | replay active" % (n, d[n]))
+    print("replayagora-botoeira01.service: active")
+    print("replayagora-botoeira02.service: inactive")
 '''
 
 
@@ -42,7 +47,7 @@ class Bridge:
 def rig(client, world, H, tmp_path):
     node = "node-A-0001"
     assert client.post(f"{BASE}/register", headers={"Authorization": f"Bearer {world.A.token}", "X-Agent-Node": node},
-                       json={"nodeId": node, "hostname": "replayagora-srv01", "courts": ["A_01", "A_02"]}).status_code == 200
+                       json={"nodeId": node, "hostname": "replayagora-srv01", "courts": ["QUADRA_01", "QUADRA_02"]}).status_code == 200
     db = SessionLocal()
     ag = db.query(ArenaAgent).filter_by(arena_id=world.A.id).one()
     srv = LocalServer(arena_id=world.A.id, name="replayagora-srv01", agent_id=ag.id)
@@ -50,6 +55,7 @@ def rig(client, world, H, tmp_path):
     db.flush()
     ids = {}
     for c in db.query(Court).filter_by(arena_id=world.A.id).all():
+        c.local_court_key = f"QUADRA_{c.number:02d}"                    # chaves reais confirmadas no banco da arena
         db.add(CourtSetting(court_id=c.id, arena_id=world.A.id, server_id=srv.id))
         ids[c.number] = c.id
     db.commit()
@@ -66,7 +72,7 @@ def rig(client, world, H, tmp_path):
     r = R()
     r.bridge, r.ids, r.srv, r.state = Bridge(client, world.A.token, node), ids, srv_id, state
     r.tool = ld.ReplayTempoTool(str(script), sys.executable)
-    r.map = {"A_01": "01", "A_02": "02"}
+    r.map = {"QUADRA_01": "01", "QUADRA_02": "02"}
     r.gestor, r.aid = H("a_admin_arena"), world.A.id
     r.client = client
     r.script = script
@@ -80,16 +86,16 @@ def view(r, n):
 
 def test_portal_to_engine_flow_with_confirmation(rig):
     r = rig
-    assert view(r, 2)["state"] == "default"
+    assert view(r, 2)["state"] == "unverified" and view(r, 2)["seconds"] is None
     out = r.client.put(f"/api/arena/{r.aid}/courts/{r.ids[2]}/replay-duration", headers=r.gestor, json={"seconds": 30}).json()
     assert out["state"] == "pending" and out["appliedS"] is None
     assert r.tool.check("02") == 20                                         # nada mudou no motor antes do agente agir
-    rep = r.sync()
-    assert rep == [{"courtKey": "A_02", "version": 1, "seconds": 30, "ok": True, "reported": True}]
+    rep = [x for x in r.sync() if "observed" not in x]
+    assert rep == [{"courtKey": "QUADRA_02", "version": 1, "seconds": 30, "ok": True, "reported": True}]
     assert r.tool.check("02") == 30 and r.tool.check("01") == 15            # só a Quadra 02 mudou
     d = view(r, 2)
     assert (d["state"], d["appliedS"], d["seconds"]) == ("applied", 30, 30)
-    assert view(r, 1)["state"] == "default"
+    assert view(r, 1)["state"] == "observed" and view(r, 1)["seconds"] == 15     # só leitura do motor
     assert r.sync() == []                                                     # nada novo
 
 
@@ -101,7 +107,7 @@ def test_offline_agent_then_recovery_and_lost_response(rig):
         r.sync()
     assert view(r, 1)["state"] == "pending" and r.tool.check("01") == 15      # sem agente: nada aplicado nem declarado aplicado
     r.bridge.down = False
-    assert r.sync()[0]["reported"] is True
+    assert [x for x in r.sync() if "observed" not in x][0]["reported"] is True
     d = view(r, 1)
     assert d["state"] == "applied" and r.tool.check("01") == 10
     # nova alteração e perda da resposta: o motor aplica, a confirmação cai, e depois se recupera sem repetir --set
