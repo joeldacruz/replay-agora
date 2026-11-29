@@ -161,7 +161,7 @@ function durationNote(d) {
   if (d.state === 'unverified') return `Duração atual ainda não lida do servidor (padrão do produto: ${d.defaultS} s). Escolha um valor para enviar.`;
   if (d.state === 'observed') return `O servidor informa ${d.observedS} s. Nada foi enviado pela Gestão; escolha um valor para alterar.`;
   if (d.state === 'pending' || d.state === 'delivered') return d.waitingForAgent
-    ? 'Servidor da arena sem conexão: o pedido fica guardado e será aplicado quando ele reconectar.'
+    ? 'O servidor da arena não consultou os pedidos recentemente: o pedido fica guardado e será aplicado quando ele voltar.'
     : 'Pedido enviado. Ainda não confirmado pelo servidor da arena.';
   if (d.state === 'applied') return `Confirmado pelo servidor: ${d.appliedS} s. Vale a partir do próximo acionamento; replays antigos não mudam.${drift}`;
   return `Não foi possível aplicar${d.error ? ': ' + d.error : ''}. O valor anterior segue valendo no servidor.`;

@@ -33,8 +33,10 @@ class ToolError(RuntimeError):
 class ReplayTempoTool:
     """Invólucro mínimo de `replay_tempo_quadras.py` (--set / --check). Sem shell, argv fixo, saída limitada."""
 
-    def __init__(self, script: str = DEFAULT_TOOL, python: str = "/usr/bin/python3", timeout: float = 30.0):
+    def __init__(self, script: str = DEFAULT_TOOL, python: str = "/usr/bin/python3", timeout: float = 30.0, sudo: str | None = None):
+        # `sudo`: caminho do sudo (ex. /usr/bin/sudo) para executar a ferramenta como root via regra sudoers de comandos EXATOS.
         self.script, self.python, self.timeout = Path(script), python, timeout
+        self.prefix = (sudo, "-n") if sudo else ()
 
     def _guard(self) -> None:
         p = self.script
@@ -42,11 +44,13 @@ class ReplayTempoTool:
             raise ToolError("ferramenta de duração indisponível")
         if p.stat().st_mode & 0o022:
             raise ToolError("ferramenta de duração com permissão de escrita aberta; recusado")
+        if self.prefix and p.stat().st_uid != 0:
+            raise ToolError("com sudo a ferramenta deve pertencer ao root; recusado")
 
     def _run(self, *args: str) -> str:
         self._guard()
         try:
-            r = subprocess.run([self.python, str(self.script), *args], capture_output=True, text=True, timeout=self.timeout,
+            r = subprocess.run([*self.prefix, self.python, str(self.script), *args], capture_output=True, text=True, timeout=self.timeout,
                                shell=False, env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}, stdin=subprocess.DEVNULL)
         except subprocess.TimeoutExpired as exc:
             raise ToolError("ferramenta de duração excedeu o tempo limite") from exc
@@ -172,6 +176,41 @@ def _valid_item(item, court_numbers) -> tuple[str, int, int]:
 OBSERVE_EVERY_S = 6 * 3600
 
 
+def plan_once(client, tool, *, expected_server_id: str, expected_arena_id: str, court_numbers=None) -> list[dict]:
+    """SIMULAÇÃO (--dry-run): só leitura. Consulta a central sem marcar entrega, lê o motor e descreve o que faria.
+
+    Não executa --set, não envia resultados/observações, não grava recibos e não registra prova de vida na central."""
+    numbers = court_numbers or COURT_NUMBERS
+    resp = client.call("GET", "/remote/replay-duration?dryRun=true")
+    if not isinstance(resp, dict) or resp.get("serverId") != expected_server_id or resp.get("arenaId") != expected_arena_id:
+        raise ValueError("resposta pertence a outro servidor/arena")
+    items = resp.get("items")
+    if not isinstance(items, list) or len(items) > 8:
+        raise ValueError("lista de pedidos inválida")
+    plan = []
+    for raw in items:
+        try:
+            key, version, seconds = _valid_item(raw, numbers)
+        except ValueError as exc:
+            plan.append({"skipped": str(exc)})
+            continue
+        try:
+            current = tool.check(numbers[key])
+        except ToolError as exc:
+            plan.append({"courtKey": key, "version": version, "seconds": seconds, "action": "tool_unavailable", "error": str(exc)})
+            continue
+        plan.append({"courtKey": key, "version": version, "seconds": seconds, "current": current,
+                     "action": "already_equal_would_confirm" if current == seconds else "would_set"})
+    reads = {}
+    for key, number in numbers.items():
+        try:
+            reads[key] = tool.check(number)
+        except ToolError as exc:
+            reads[key] = f"erro: {exc}"
+    plan.append({"engineRead": reads, "writes": 0})
+    return plan
+
+
 def sync_once(client, tool, state_dir, *, expected_server_id: str, expected_arena_id: str, court_numbers=None, now=None) -> list[dict]:
     """Um ciclo. Retorna um relatório por item. Idempotente e seguro para repetição/queda no meio.
 
@@ -186,17 +225,23 @@ def sync_once(client, tool, state_dir, *, expected_server_id: str, expected_aren
         fcntl.flock(lock, fcntl.LOCK_EX)
         receipt_path = root / "duracao-replay.json"
         receipts = _load(receipt_path)
-        # 1) relatórios que ficaram pendentes por falha de rede
-        for key, rec in list(receipts.items()):
-            if isinstance(rec, dict) and rec.get("unreported"):
-                reports.append(_report(client, key, rec, receipts, receipt_path))
-        # 2) novos pedidos
+        ident = {"serverId": expected_server_id, "arenaId": expected_arena_id}
+        if receipts.get("_identity") not in (None, ident):
+            raise ValueError("recibos locais pertencem a outro servidor/arena")
+        # 1) a central é consultada PRIMEIRO e sua identidade validada antes de qualquer relatório ou escrita no motor
         resp = client.call("GET", "/remote/replay-duration")
         if not isinstance(resp, dict) or resp.get("serverId") != expected_server_id or resp.get("arenaId") != expected_arena_id:
             raise ValueError("resposta pertence a outro servidor/arena")
         items = resp.get("items")
         if not isinstance(items, list) or len(items) > 8:
             raise ValueError("lista de pedidos inválida")
+        if receipts.get("_identity") is None:
+            receipts["_identity"] = ident
+            _save(receipt_path, receipts)
+        # 2) relatórios que ficaram pendentes por falha de rede
+        for key, rec in list(receipts.items()):
+            if isinstance(rec, dict) and rec.get("unreported") and key in numbers:
+                reports.append(_report(client, key, rec, receipts, receipt_path))
         seen = set()
         for raw in items:
             try:

@@ -1,0 +1,13 @@
+# Timer dedicado do sincronizador de duração. NÃO HABILITAR sem autorização (docs/SINCRONIZADOR-DURACAO.md).
+[Unit]
+Description=Replay Agora - sincronizador de duração (a cada 30 s)
+
+[Timer]
+OnBootSec=60
+# 30 s APÓS o término do ciclo anterior: nunca há dois ciclos sobrepostos pelo timer
+OnUnitInactiveSec=30
+AccuracySec=5
+Unit=replayagora-duration-sync.service
+
+[Install]
+WantedBy=timers.target

@@ -138,7 +138,7 @@ class DurationResult(BaseModel):
 
 
 @router.get("/replay-duration")
-def replay_duration_pending(ag: ArenaAgent = Depends(bound), db: Session = Depends(get_db)):
+def replay_duration_pending(dryRun: bool = False, ag: ArenaAgent = Depends(bound), db: Session = Depends(get_db)):
     """Pedidos de duração AINDA NÃO confirmados, só do servidor autenticado. Sem efeito sobre revisões/v4.
 
     Reentrega até o agente confirmar (pending|delivered): perda de resposta ou queda do agente é recuperável.
@@ -148,11 +148,13 @@ def replay_duration_pending(ag: ArenaAgent = Depends(bound), db: Session = Depen
             .filter(CourtReplayDuration.server_id == s.id, Court.arena_id == s.arena_id,
                     CourtReplayDuration.state.in_(("pending", "delivered"))).order_by(Court.number).all())
     items, now = [], utcnow()
+    if not dryRun:                                 # simulação (--dry-run) é leitura pura: não marca entrega nem prova de vida
+        s.duration_sync_at = now                   # prova de vida do sincronizador de duração (independe do heartbeat do AgentService)
     for row, court in rows:
         cur = rdur.court_server(db, court)           # o vínculo ATUAL (Portal Dev) manda: quadra movida de servidor não recebe ordem antiga
         if row.requested_s is None or not rdur.valid_seconds(row.requested_s) or not cur or cur.id != s.id:
             continue
-        if row.state == "pending":
+        if row.state == "pending" and not dryRun:
             row.state, row.delivered_at = "delivered", now
         items.append({"courtKey": court.local_court_key, "version": row.version, "seconds": row.requested_s})
     db.commit()

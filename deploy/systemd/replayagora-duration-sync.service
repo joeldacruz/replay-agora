@@ -1,0 +1,41 @@
+# Sincronizador EXCLUSIVO da duração dos replays por quadra (um ciclo por execução). NÃO INSTALAR sem autorização:
+# ver docs/SINCRONIZADOR-DURACAO.md (plano de instalação controlada). Independente de replayagora-agent.service (AgentService
+# completo, que NÃO deve ser instalado para esta funcionalidade) e dos serviços de buffer/botoeira/replay.
+[Unit]
+Description=Replay Agora - sincronizador de duração dos replays (um ciclo)
+After=network-online.target
+Wants=network-online.target
+# Nenhuma dependência de/para replayagora-replay0N, buffer0N, botoeira01 ou agent: falha aqui nunca derruba um motor.
+
+[Service]
+Type=oneshot
+User=replayagora-duration
+Group=replayagora-duration
+WorkingDirectory=/opt/replayagora/agent
+Environment=PYTHONPATH=/opt/replayagora/agent
+ExecStart=/opt/replayagora/venv/bin/python -m replay_agent.duration_sync --config /etc/replayagora/duration-sync.json
+TimeoutStartSec=45
+# Recibos locais (0700): /var/lib/replayagora-duration
+StateDirectory=replayagora-duration
+StateDirectoryMode=0700
+Nice=10
+CPUQuota=20%
+MemoryMax=128M
+# Endurecimento (sem sudo, sem novos privilégios, sem dispositivos: não alcança Arduino/serial nem câmeras)
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallFilter=@system-service
+# A CONFIRMAR ANTES DE ATIVAR (somente leitura no servidor): caminhos onde `replay_tempo_quadras.py --set` GRAVA a configuração
+# dos motores. Liste apenas esses caminhos exatos, ex.: ReadWritePaths=/srv/replayagora/config
+ReadWritePaths=/var/lib/replayagora-duration

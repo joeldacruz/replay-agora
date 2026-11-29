@@ -58,7 +58,7 @@ A versão publicada gravava a duração em `court_settings.pre_s`. Isso foi **de
    Exige exatamente uma linha por quadra (repetida ⇒ ambígua), fonte íntegra, duração em 10/15/20/30 e `replay active`; `FASE:` e as linhas de serviços são ignoradas — `replayagora-botoeira02.service: inactive` é esperado (as duas quadras compartilham o Arduino e `replayagora-botoeira01.service`). Falha numa quadra não impede confirmar a outra. Formatos anteriores (`Q01=15s`, `Quadra 02: 20 segundos`, JSON) continuam aceitos só quando não há linhas no formato real. Qualquer outra saída vira falha, nunca "aplicado".
 2. **Chaves locais (confirmadas)**: `QUADRA_01` e `QUADRA_02`, servidor `replayagora-srv01`; o mapa do agente ficou restrito a essas duas (os apelidos `REPLAY_0n` foram removidos).
 3. Quadras reais precisam de `court_settings.server_id` (já vinculadas, segundo o diagnóstico).
-4. **Disparo periódico** do agente (`sync_once`) não existe; `AgentService` não foi iniciado.
+4. **Disparo periódico**: implementado como sincronizador exclusivo + timer systemd (não instalado); ver `docs/SINCRONIZADOR-DURACAO.md`.
 5. **Migrações**: esta linhagem termina em `0013`; branches antigas têm outro `0014` (`mac_address`). Conferir `alembic heads` do stage (que tem alterações não publicadas) antes de aplicar `0014`→`0015`.
 6. Nova duração em **MP4 real** não validada.
 

@@ -402,3 +402,15 @@ def test_order_is_not_delivered_if_court_moved_to_another_server(client, world, 
     assert agent_items(client, world)["items"] == []
     assert result(client, world, "A_02", 1, 30, True, observed=30).status_code == 404
     assert getd(client, H("a_admin_arena"), world.A.id, courts[2]).json()["state"] == "pending"
+
+
+def test_dry_run_query_has_no_side_effects_and_normal_poll_marks_liveness(client, world, H):
+    srv, courts = link(client, world)
+    put(client, H("a_admin_arena"), world.A.id, courts[2], 30)
+    r = client.get(REMOTE + "/replay-duration?dryRun=true", headers=ah(world, "A"))
+    assert r.json()["items"] == [{"courtKey": "A_02", "version": 1, "seconds": 30}]
+    d = getd(client, H("a_admin_arena"), world.A.id, courts[2]).json()
+    assert (d["state"], d["sync"], d["waitingForAgent"]) == ("pending", "never", True)
+    agent_items(client, world)
+    d = getd(client, H("a_admin_arena"), world.A.id, courts[2]).json()
+    assert (d["state"], d["sync"], d["waitingForAgent"]) == ("delivered", "online", False)

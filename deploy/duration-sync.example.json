@@ -1,0 +1,12 @@
+{
+  "central": {
+    "base_url": "https://CENTRAL.EXEMPLO",
+    "node_id": "replayagora-srv01",
+    "credentials_file": "/etc/replayagora/duration-credentials.json"
+  },
+  "serverId": "ID-DO-SERVIDOR-NO-PORTAL",
+  "arenaId": "ID-DA-ARENA",
+  "stateDir": "/var/lib/replayagora-duration",
+  "tool": {"path": "/opt/replayagora/bin/replay_tempo_quadras.py", "python": "/usr/bin/python3"},
+  "courts": {"QUADRA_01": "01", "QUADRA_02": "02"}
+}

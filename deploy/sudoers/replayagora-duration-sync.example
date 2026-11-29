@@ -1,0 +1,16 @@
+# VARIANTE B (somente se a ferramenta exigir root). EXEMPLO — NÃO INSTALAR sem autorização e revisão (visudo -c).
+# Exige: ferramenta de propriedade do root e sem escrita para grupo/outros (o sincronizador recusa caso contrário),
+# e drop-in da unidade com NoNewPrivileges=false (sudo não funciona com NoNewPrivileges=true).
+# Somente comandos EXATOS; nenhum curinga, nenhum shell, nenhum outro script.
+Cmnd_Alias REPLAYAGORA_DURATION = \
+    /usr/bin/python3 /opt/replayagora/bin/replay_tempo_quadras.py --check, \
+    /usr/bin/python3 /opt/replayagora/bin/replay_tempo_quadras.py --set 01 10, \
+    /usr/bin/python3 /opt/replayagora/bin/replay_tempo_quadras.py --set 01 15, \
+    /usr/bin/python3 /opt/replayagora/bin/replay_tempo_quadras.py --set 01 20, \
+    /usr/bin/python3 /opt/replayagora/bin/replay_tempo_quadras.py --set 01 30, \
+    /usr/bin/python3 /opt/replayagora/bin/replay_tempo_quadras.py --set 02 10, \
+    /usr/bin/python3 /opt/replayagora/bin/replay_tempo_quadras.py --set 02 15, \
+    /usr/bin/python3 /opt/replayagora/bin/replay_tempo_quadras.py --set 02 20, \
+    /usr/bin/python3 /opt/replayagora/bin/replay_tempo_quadras.py --set 02 30
+Defaults:replayagora-duration !requiretty, secure_path="/usr/bin:/bin"
+replayagora-duration ALL=(root) NOPASSWD: REPLAYAGORA_DURATION

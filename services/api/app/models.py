@@ -414,6 +414,7 @@ class LocalServer(Base):
     applied_version: Mapped[int] = mapped_column(Integer, default=0)            # versão de configuração CONFIRMADA pelo agente
     inventory_json: Mapped[str | None] = mapped_column(Text, nullable=True)     # dispositivos/serviços informados pelo agente (sem segredos)
     inventory_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    duration_sync_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # última consulta do sincronizador de duração (sem AgentService)
 
 
 class ServerEvent(Base):

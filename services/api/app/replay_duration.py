@@ -13,6 +13,7 @@ from .db import utcnow
 from .models import (REPLAY_DURATION_DEFAULT, REPLAY_DURATION_OPTIONS, Court, CourtReplayDuration, CourtSetting, LocalServer)
 
 OFFLINE_WARN = ("offline", "never_connected", "revoked")
+SYNC_ONLINE_S = 150          # timer de 30 s: online se consultou nos últimos 5 ciclos; depois disso o pedido "aguarda o servidor"
 
 
 def err(status: int, code: str, message: str, **extra) -> HTTPException:
@@ -36,7 +37,9 @@ def describe(db: Session, court: Court, now=None) -> dict:
     now = now or utcnow()
     row = db.get(CourtReplayDuration, court.id)
     srv = court_server(db, court)
-    agent_state = rc.server_state(db, srv, now) if srv else "no_server"
+    agent_state = rc.server_state(db, srv, now) if srv else "no_server"        # heartbeat do AgentService completo (informativo)
+    seen = srv.duration_sync_at if srv else None
+    sync_state = "no_server" if not srv else "never" if not seen else "online" if (now - seen).total_seconds() <= SYNC_ONLINE_S else "offline"
     if row is None:
         state, seconds, source = "unverified", None, "none"
     elif row.requested_s is None:
@@ -57,7 +60,9 @@ def describe(db: Session, court: Court, now=None) -> dict:
         "appliedAt": row.applied_at.isoformat() + "Z" if applied_ok and row.applied_at else None,
         "requestedAt": row.requested_at.isoformat() + "Z" if row and row.requested_s is not None else None,
         "error": row.error if row and row.state == "failed" else None,
-        "linked": srv is not None, "agent": agent_state, "waitingForAgent": pending and agent_state in OFFLINE_WARN,
+        "linked": srv is not None, "agent": agent_state, "sync": sync_state,
+        "syncAt": seen.isoformat() + "Z" if seen else None,
+        "waitingForAgent": pending and sync_state != "online",         # quem aplica é o sincronizador de duração, não o AgentService
         "nextTrigger": "A alteração vale a partir do próximo acionamento após a confirmação do agente.",
     }
 
