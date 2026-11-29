@@ -666,3 +666,32 @@ class IntegrationSetting(Base):
     value_enc: Mapped[str] = mapped_column(Text)
     updated_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+# ====================================================================================================================
+# Duração do replay por quadra (migração 0014)
+# ====================================================================================================================
+REPLAY_DURATION_OPTIONS = (10, 15, 20, 30)
+REPLAY_DURATION_DEFAULT = 15
+
+
+class CourtReplayDuration(Base):
+    """Estado de SINCRONIZAÇÃO da duração do replay de UMA quadra com o motor local.
+
+    O VALOR vive em `court_settings.pre_s` (fonte única, a mesma que o snapshot de configuração remota usa);
+    aqui ficam apenas a versão do pedido e a confirmação do agente. `applied_*` só é preenchido por resposta do agente.
+    """
+    __tablename__ = "court_replay_durations"
+    court_id: Mapped[str] = mapped_column(ForeignKey("courts.id", ondelete="CASCADE"), primary_key=True)
+    arena_id: Mapped[str] = mapped_column(String(32), index=True)
+    server_id: Mapped[str] = mapped_column(ForeignKey("local_servers.id", ondelete="CASCADE"), index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)               # incrementa a cada novo pedido (anti-reenvio de ordem antiga)
+    requested_s: Mapped[int] = mapped_column(Integer)
+    state: Mapped[str] = mapped_column(String(10), default="pending")      # pending|delivered|applied|failed
+    requested_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    requested_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    applied_s: Mapped[int | None] = mapped_column(Integer, nullable=True)  # valor LIDO do motor pelo agente após aplicar
+    applied_version: Mapped[int] = mapped_column(Integer, default=0)
+    applied_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    error: Mapped[str | None] = mapped_column(String(300), nullable=True)

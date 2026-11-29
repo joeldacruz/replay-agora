@@ -8,12 +8,12 @@ import base64
 import json
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from sqlalchemy.orm import Session
 
-from .. import audit, remote_config as rc, secretbox, storage
+from .. import audit, remote_config as rc, replay_duration as rdur, secretbox, storage
 from ..db import get_db, utcnow
-from ..models import AgentTask, ArenaAgent, Camera, ConfigRevision, FrameVersion, LocalServer, ServerEvent
+from ..models import AgentTask, ArenaAgent, Camera, ConfigRevision, Court, CourtReplayDuration, FrameVersion, LocalServer, ServerEvent
 from .agent import bound
 
 router = APIRouter(prefix="/api/agent/v1/remote", tags=["agent-remote"])
@@ -125,6 +125,72 @@ def get_frames(court_key: str, ag: ArenaAgent = Depends(bound),
                db: Session = Depends(get_db)):
     """Manifesto privado de molduras para a ponte legada; sem efeito colateral."""
     return current_frame_configuration(db, ag, court_key)
+
+
+# ------------------------------------------------------------------ duração do replay por quadra (ponte legada)
+class DurationResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: StrictInt = Field(ge=1)
+    requestedS: StrictInt
+    ok: bool
+    observedS: StrictInt | None = None
+    error: str | None = Field(None, max_length=300)
+
+
+@router.get("/replay-duration")
+def replay_duration_pending(ag: ArenaAgent = Depends(bound), db: Session = Depends(get_db)):
+    """Pedidos de duração AINDA NÃO confirmados, só do servidor autenticado. Sem efeito sobre revisões/v4.
+
+    Reentrega até o agente confirmar (pending|delivered): perda de resposta ou queda do agente é recuperável.
+    O agente deve ignorar o que não reconhecer; esta rota nunca contém comandos, caminhos ou segredos."""
+    s = _server(db, ag)
+    rows = (db.query(CourtReplayDuration, Court).join(Court, Court.id == CourtReplayDuration.court_id)
+            .filter(CourtReplayDuration.server_id == s.id, Court.arena_id == s.arena_id,
+                    CourtReplayDuration.state.in_(("pending", "delivered"))).order_by(Court.number).all())
+    items, now = [], utcnow()
+    for row, court in rows:
+        if not rdur.valid_seconds(row.requested_s):
+            continue
+        if row.state == "pending":
+            row.state, row.delivered_at = "delivered", now
+        items.append({"courtKey": court.local_court_key, "version": row.version, "seconds": row.requested_s})
+    db.commit()
+    return Response(json.dumps({"serverId": s.id, "arenaId": s.arena_id, "items": items}), media_type="application/json",
+                    headers={"Cache-Control": "no-store"})
+
+
+@router.post("/replay-duration/{court_key}/result")
+def replay_duration_result(court_key: str, body: DurationResult, ag: ArenaAgent = Depends(bound), db: Session = Depends(get_db)):
+    """Confirmação do AGENTE. 'applied' exige ok=true E observedS (lido do motor) igual ao valor pedido, na versão corrente.
+
+    Versão antiga => 409 sem alterar nada. Mesmo desfecho repetido => idempotente. Nunca sai de um estado final por reenvio."""
+    s = _server(db, ag)
+    court = db.query(Court).filter_by(arena_id=s.arena_id, local_court_key=court_key).first()
+    row = db.get(CourtReplayDuration, court.id) if court else None
+    if not row or row.server_id != s.id:
+        raise HTTPException(404, {"code": "not_found", "message": "pedido de duração não encontrado para este servidor"})
+    if body.version != row.version:
+        raise HTTPException(409, {"code": "stale_version", "message": "versão substituída por um pedido mais novo; resultado ignorado",
+                                  "currentVersion": row.version})
+    if body.requestedS != row.requested_s:
+        raise HTTPException(422, {"code": "mismatch", "message": "valor informado difere do pedido desta versão"})
+    if row.state in ("applied", "failed"):
+        return {"ok": True, "status": row.state, "duplicate": True}
+    now = utcnow()
+    if body.ok:
+        if body.observedS != row.requested_s or not rdur.valid_seconds(body.observedS):
+            raise HTTPException(422, {"code": "unconfirmed", "message": "aplicação só é aceita com o valor lido do motor igual ao pedido"})
+        row.state, row.applied_s, row.applied_version, row.applied_at, row.error = "applied", body.observedS, row.version, now, None
+    else:
+        row.state, row.applied_at = "failed", None
+        row.applied_s = body.observedS if rdur.valid_seconds(body.observedS) else None
+        row.error = rc.redact(body.error or "falha ao aplicar")[:300]
+    db.add(ServerEvent(server_id=s.id, arena_id=s.arena_id, kind="config_applied" if body.ok else "config_failed",
+                       detail=f"duração {court_key} v{row.version}: {row.state}"[:300]))
+    audit.record(db, None, s.arena_id, "agent.replay_duration_" + row.state, "court", court.id,
+                 {"version": row.version, "seconds": row.requested_s, "observed": body.observedS})
+    db.commit()
+    return {"ok": True, "status": row.state}
 
 
 @router.get("/pending")

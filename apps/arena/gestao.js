@@ -37,6 +37,7 @@ async function showQr(ctx) {
 // ------------------------------------------------------------------ quadras
 export async function quadras(ctx) {
   const list = await ctx.api.get(ctx.base() + '/courts');
+  const durations = await ctx.api.get(ctx.base() + '/replay-durations').catch(() => null);
   const STATUS = { active: ['Ativa', 'ok'], maintenance: ['Manutenção', 'warn'], inactive: ['Inativa', ''] };
   const form = (c) => {
     const fields = [fld('Nome da quadra', input('label', { required: true, value: c?.label || '', maxlength: 80 })),
@@ -54,7 +55,7 @@ export async function quadras(ctx) {
       toast('Quadra salva'); ctx.go();
     } });
   };
-  ctx.page({ title: 'Quadras', back: '/gestao', content: [ctx.isAdmin() ? addBtn('Nova quadra', () => form(null)) : '',
+  ctx.page({ title: 'Quadras', back: '/gestao', content: [ctx.isAdmin() ? addBtn('Nova quadra', () => form(null)) : '', durations ? duracaoReplay(ctx, durations) : '',
     list.length ? el('div', { class: 'g-stack' }, list.map((c) => el('div', { class: 'g-link-row' }, el('span', { class: 'g-tile' }, icon('court', { size: 24 })),
       el('span', { class: 'g-row-text' }, el('strong', {}, c.label), el('small', {}, `Quadra ${c.number}`)), pill(...STATUS[c.status] || [c.status]),
       ctx.isAdmin() ? el('button', { class: 'g-icon-btn', type: 'button', 'aria-label': 'Editar ' + c.label, onclick: () => form(c) }, icon('edit', { size: 20 })) : ''))) : el('div', { class: 'g-card g-empty' }, 'Nenhuma quadra cadastrada.')] });
@@ -147,4 +148,47 @@ export async function dadosArena(ctx) {
   }) }, fld('Nome da arena', input('name', { required: true, minlength: 2, maxlength: 120, value: a.name })), fld('Cor da arena', input('brandColor', { type: 'color', value: a.brandColor || '#0a78d4' })),
   check('allowSelfJoin', 'Permitir que jogadores entrem pelo QR Code ou código', a.allowSelfJoin), el('button', { class: 'g-btn g-btn--primary', type: 'submit' }, 'Salvar'));
   ctx.page({ title: 'Dados da arena', back: '/gestao', content: f });
+}
+
+// ------------------------------------------------------------------ duração do replay por quadra
+const DUR_STATE = {
+  default: ['Padrão', ''], pending: ['Aguardando servidor', 'warn'], delivered: ['Aplicando…', 'warn'],
+  applied: ['Aplicado', 'ok'], failed: ['Falhou', 'bad'],
+};
+function durationNote(d) {
+  if (!d.linked) return 'Quadra ainda não vinculada ao servidor local. Peça à equipe técnica.';
+  if (d.state === 'default') return `Padrão de ${d.defaultS} s. Nenhuma duração foi enviada ao servidor desta quadra.`;
+  if (d.state === 'pending' || d.state === 'delivered') return d.waitingForAgent
+    ? 'Servidor da arena sem conexão: o pedido fica guardado e será aplicado quando ele reconectar.'
+    : 'Pedido enviado. Ainda não confirmado pelo servidor da arena.';
+  if (d.state === 'applied') return `Confirmado pelo servidor: ${d.appliedS} s. Vale a partir do próximo acionamento; replays antigos não mudam.`;
+  return `Não foi possível aplicar${d.error ? ': ' + d.error : ''}. O valor anterior segue valendo no servidor.`;
+}
+function duracaoReplay(ctx, data) {
+  const card = el('div', { class: 'g-card g-stack' });
+  const draw = (state) => {
+    card.replaceChildren(el('div', { class: 'g-row-text' }, el('strong', {}, 'Duração do replay'),
+      el('small', {}, 'Tempo anterior ao botão que entra no vídeo. Escolha 10, 15, 20 ou 30 segundos por quadra.')),
+    ...state.courts.map((d) => {
+      const chips = el('div', { class: 'g-chips', role: 'radiogroup', 'aria-label': 'Duração de ' + d.label },
+        d.options.map((s) => el('button', { class: 'g-chip' + (d.seconds === s ? ' is-on' : ''), type: 'button', role: 'radio',
+          'aria-checked': String(d.seconds === s), disabled: !state.canEdit || !d.linked, onclick: guard(async () => {
+            if (d.seconds === s && d.state !== 'failed') return;
+            if (!await confirmSheet(`Aplicar ${s} s na ${d.label}? A mudança vale a partir do próximo acionamento, só depois da confirmação do servidor.`, 'Aplicar')) return;
+            await ctx.api.put(`${ctx.base()}/courts/${d.courtId}/replay-duration`, { seconds: s, expectedVersion: d.version });
+            toast('Pedido enviado ao servidor da arena'); refresh();
+          }) }, `${s} s`)));
+      return el('div', { class: 'g-stack', style: 'gap:6px' }, el('div', { class: 'g-row' }, el('strong', {}, d.label), pill(...(DUR_STATE[d.state] || [d.state]))),
+        chips, el('small', { role: 'status' }, durationNote(d)),
+        d.state === 'failed' && state.canEdit ? rowBtn('Tentar novamente', async () => {
+          await ctx.api.put(`${ctx.base()}/courts/${d.courtId}/replay-duration`, { seconds: d.seconds, expectedVersion: d.version }); refresh();
+        }) : '');
+    }));
+    if (state.courts.some((d) => d.state === 'pending' || d.state === 'delivered')) {
+      clearTimeout(card._t); card._t = setTimeout(() => { if (card.isConnected) refresh(); }, 6000);
+    }
+  };
+  const refresh = () => ctx.api.get(ctx.base() + '/replay-durations').then(draw).catch(() => {});
+  draw(data);
+  return card;
 }
