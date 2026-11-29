@@ -7,6 +7,14 @@
   "serverId": "ID-DO-SERVIDOR-NO-PORTAL",
   "arenaId": "ID-DA-ARENA",
   "stateDir": "/var/lib/replayagora-duration",
-  "tool": {"path": "/opt/replayagora/bin/replay_tempo_quadras.py", "python": "/usr/bin/python3"},
-  "courts": {"QUADRA_01": "01", "QUADRA_02": "02"}
+  "tool": {
+    "kind": "helper",
+    "path": "/opt/replayagora/libexec/replayagora_duration_helper.py",
+    "python": "/usr/bin/python3",
+    "sudo": "/usr/bin/sudo"
+  },
+  "courts": {
+    "QUADRA_01": "01",
+    "QUADRA_02": "02"
+  }
 }

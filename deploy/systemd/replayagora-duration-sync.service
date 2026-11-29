@@ -21,11 +21,14 @@ StateDirectoryMode=0700
 Nice=10
 CPUQuota=20%
 MemoryMax=128M
-# Endurecimento (sem sudo, sem novos privilégios, sem dispositivos: não alcança Arduino/serial nem câmeras)
-NoNewPrivileges=true
-CapabilityBoundingSet=
+# Endurecimento. O sincronizador roda SEM privilégios; o único passo privilegiado é `sudo -n` -> auxiliar mínimo (ver
+# deploy/sudoers/…). sudo é setuid, então NoNewPrivileges precisa ser false (troca consciente); em compensação o conjunto de
+# capacidades é reduzido ao que o sudo e a abdicação de root exigem, e o sistema de arquivos é somente leitura exceto o necessário.
+# ENSAIAR com `systemd-run` antes de ativar: o conjunto exato de capacidades/syscalls do sudo não foi validado em systemd real.
+NoNewPrivileges=false
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_AUDIT_WRITE
 ProtectSystem=strict
-ProtectHome=read-only
+ProtectHome=true
 PrivateTmp=true
 PrivateDevices=true
 ProtectKernelTunables=true
@@ -34,8 +37,7 @@ ProtectControlGroups=true
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 RestrictNamespaces=true
 LockPersonality=true
-MemoryDenyWriteExecute=true
-SystemCallFilter=@system-service
-# A CONFIRMAR ANTES DE ATIVAR (somente leitura no servidor): caminhos onde `replay_tempo_quadras.py --set` GRAVA a configuração
-# dos motores. Liste apenas esses caminhos exatos, ex.: ReadWritePaths=/srv/replayagora/config
-ReadWritePaths=/var/lib/replayagora-duration
+SystemCallFilter=@system-service @privileged
+# Escrita: recibos (StateDirectory), trava do auxiliar (criada por tmpfiles.d como root:root 0700) e SOMENTE os diretórios das
+# duas quadras onde o auxiliar grava (confirmar contra a política; o auxiliar ainda recusa qualquer outro caminho).
+ReadWritePaths=/var/lib/replayagora-duration /run/replayagora-duration-helper /srv/replayagora/quadra01/app /srv/replayagora/quadra02/app

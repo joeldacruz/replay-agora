@@ -345,3 +345,151 @@ def test_logs_never_contain_credentials(rig):
     assert ds.clean("Authorization: Bearer abc.def-123 rag_abcdefghij rtsp://u:p@h/x", ["segredo123"]).count("abc.def") == 0
     assert "rag_abcdefghij" not in ds.clean("rag_abcdefghij") and "u:p@" not in ds.clean("rtsp://u:p@h/x")
     assert ds.clean("tem segredo123 aqui", ["segredo123"]) == "tem *** aqui"
+
+
+# ====================================================================================================== Fase 4B: auxiliar privilegiado
+import hashlib  # noqa: E402
+
+import helper_env as he  # noqa: E402
+from replay_agent.legacy_replay_duration import PrivilegedHelperTool  # noqa: E402
+
+
+@pytest.fixture
+def hrig(rig):
+    if not he.IS_ROOT:
+        pytest.skip("o auxiliar (via CLI) exige root para abdicar privilégios; testes unitários dele cobrem o restante")
+    env = he.build_env()
+    cli = he.cli_copy(env)
+    rig.cfg["tool"] = {"kind": "helper", "path": str(cli), "python": sys.executable, "sudo": None}
+    rig.write_cfg()
+    rig.henv, rig.hcli = env, cli
+
+    def hrun(*extra, tool=None, http=None):
+        out = io.StringIO()
+        code = ds.main(["--config", str(rig.cfg_path), *extra], http=http or rig.http, tool=tool, out=out)
+        return code, [json.loads(l) for l in out.getvalue().splitlines()], out.getvalue()
+    rig.hrun = hrun
+    rig.hash = lambda: {n: hashlib.sha256(Path(env.files[n]).read_bytes()).hexdigest() for n in env.files}
+    rig.jsons = lambda n: env.read(n)
+    yield rig
+    he.destroy(env)
+
+
+def test_helper_reconciliation_reads_q01_15_q02_20_without_writing(hrig):
+    before = hrig.hash()
+    code, logs, _ = hrig.hrun()
+    assert code == 0 and hrig.hash() == before
+    d1, d2 = hrig.view(1), hrig.view(2)
+    assert (d1["state"], d1["observedS"]) == ("observed", 15) and (d2["state"], d2["observedS"]) == ("observed", 20)
+
+
+def test_helper_applies_one_court_atomically_and_confirms_by_reading_back(hrig):
+    hrig.hrun()
+    before = hrig.hash()
+    pd = settings(hrig)
+    assert hrig.put(2, 30).json()["state"] == "pending"
+    code, logs, _ = hrig.hrun()
+    assert code == 0
+    assert hrig.jsons("02")["replay"]["duration_s"] == 30 and hrig.hash()["01"] == before["01"]   # só a Quadra 02
+    d = hrig.view(2)
+    assert (d["state"], d["appliedS"]) == ("applied", 30)
+    assert settings(hrig) == pd
+    again = hrig.henv.files["02"].stat()
+    hrig.hrun()
+    hrig.hrun()
+    assert hrig.henv.files["02"].stat().st_mtime_ns == again.st_mtime_ns            # execução duplicada não reescreve
+
+
+def test_helper_inactive_engine_and_invalid_policy_are_reported_as_failures(hrig):
+    hrig.henv.set_engine("02", "inactive")
+    hrig.put(2, 30)
+    hrig.put(1, 20)
+    hrig.hrun()
+    assert hrig.view(1)["state"] == "applied" and hrig.view(2)["state"] == "failed" and "inativo" in hrig.view(2)["error"]
+    hrig.henv.write_policy({**hrig.henv.policy, "owner": "root"})
+    hrig.put(1, 10)
+    hrig.hrun()
+    d = hrig.view(1)
+    assert d["state"] == "failed" and "código 65" in d["error"] and d["appliedS"] is None
+    assert hrig.jsons("01")["duracao_segundos"] == 20
+
+
+def test_helper_untrusted_installation_is_refused_before_execution(hrig):
+    os.chmod(hrig.hcli, 0o775)
+    hrig.put(2, 30)
+    hrig.hrun()
+    d = hrig.view(2)
+    assert d["state"] == "failed" and "não é confiável" in d["error"] and hrig.jsons("02")["replay"]["duration_s"] == 20
+
+
+def test_helper_data_file_symlink_attack_fails_safely(hrig):
+    env = hrig.henv
+    env.files["02"].unlink()
+    env.files["02"].symlink_to(env.canary)
+    hrig.put(2, 30)
+    hrig.hrun()
+    d = hrig.view(2)
+    assert d["state"] == "failed" and d["appliedS"] is None and env.canary.read_text() == "NAO-ALTERAR\n"
+
+
+def test_helper_restart_between_apply_and_confirmation(hrig):
+    class Cut(PrivilegedHelperTool):
+        def set(self, number, seconds):
+            super().set(number, seconds)
+            hrig.http.down = True
+    hrig.put(2, 30)
+    t = hrig.cfg["tool"]
+    code, _, _ = hrig.hrun(tool=Cut(t["path"], t["python"], sudo=None))
+    assert code == 0 and hrig.jsons("02")["replay"]["duration_s"] == 30 and hrig.view(2)["state"] == "delivered"
+    stamp = hrig.henv.files["02"].stat().st_mtime_ns
+    hrig.http.down = False
+    code, _, _ = hrig.hrun(http=FaultyHttp(hrig.client))
+    assert hrig.view(2)["state"] == "applied" and hrig.henv.files["02"].stat().st_mtime_ns == stamp   # sem 2ª gravação
+
+
+def test_helper_central_down_and_bad_credential_never_reach_the_helper(hrig):
+    hrig.put(2, 30)
+    hrig.http.down = True
+    code, logs, _ = hrig.hrun()
+    assert code == 0 and logs[-1]["event"] == "central_indisponivel" and hrig.jsons("02")["replay"]["duration_s"] == 20
+    hrig.http.down = False
+    hrig.creds.write_text(json.dumps({"token": "rag_invalido_0000000000000000", "signingKey": None}))
+    os.chmod(hrig.creds, 0o600)
+    code, logs, _ = hrig.hrun()
+    assert code == 77 and hrig.jsons("02")["replay"]["duration_s"] == 20
+
+
+def test_helper_dry_run_writes_nothing(hrig):
+    hrig.put(2, 30)
+    before = hrig.hash()
+    code, logs, _ = hrig.hrun("--dry-run")
+    assert code == 0 and hrig.hash() == before
+    assert any(l.get("action") == "would_set" for l in logs) and any(l.get("engineRead") == {"QUADRA_01": 15, "QUADRA_02": 20} for l in logs)
+
+
+def test_helper_wrapper_rejects_arbitrary_arguments_without_running_anything(hrig):
+    t = PrivilegedHelperTool(str(hrig.hcli), sys.executable, sudo=None)
+    from replay_agent.legacy_replay_duration import ToolError
+    for number, secs in (("03", 20), ("01", 25), ("01; reboot", 20), ("01", "20"), ("01", True)):
+        with pytest.raises(ToolError):
+            t.set(number, secs)
+    with pytest.raises(ToolError):
+        t.check("09")
+    assert hrig.hash() == {n: hashlib.sha256(Path(hrig.henv.files[n]).read_bytes()).hexdigest() for n in hrig.henv.files}
+
+
+def test_helper_output_parser_is_strict():
+    from replay_agent.legacy_replay_duration import ToolError, helper_duration, parse_helper_output
+    good = {"schema": 1, "manifest": "ok", "courts": {"01": {"duration": 15, "source": "ok", "engine": "active"}}}
+    assert helper_duration(parse_helper_output(json.dumps(good)), "01") == 15
+    for bad in ("", "x", "[]", json.dumps({**good, "schema": 2}), json.dumps({**good, "manifest": "x"}), json.dumps({"schema": 1})):
+        with pytest.raises(ToolError):
+            parse_helper_output(bad)
+    for patch, msg in (({"source": "invalid"}, "íntegra"), ({"duration": 17}, "opções"), ({"duration": "15"}, "opções"),
+                       ({"engine": "inactive"}, "inativo"), ({"engine": "unknown"}, "inativo")):
+        data = json.loads(json.dumps(good))
+        data["courts"]["01"].update(patch)
+        with pytest.raises(ToolError, match=msg):
+            helper_duration(data, "01")
+    with pytest.raises(ToolError):
+        helper_duration(good, "02")

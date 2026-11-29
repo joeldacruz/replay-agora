@@ -75,6 +75,85 @@ class ReplayTempoTool:
 _LINE = re.compile(r"(?i)(?<![A-Za-z0-9])(?:quadra|q|replay)[\s_\-]*0?([12])(?!\d)[^\n\d]{0,40}?(?<!\d)(10|15|20|30)(?!\d)")
 
 
+class PrivilegedHelperTool:
+    """Mesma interface (check/set) de ReplayTempoTool, mas delega ao auxiliar privilegiado mínimo
+    (`deploy/libexec/replayagora_duration_helper.py`) via `sudo -n python3 -I -S <auxiliar> ARGS` (comandos EXATOS no sudoers).
+
+    O auxiliar só entende `--check` e `--set NN SS`; nenhum shell, caminho ou argumento livre sai deste processo. O próprio
+    auxiliar valida política/manifesto, abdica de root antes de tocar nos dados e grava atomicamente."""
+
+    def __init__(self, helper: str, python: str = "/usr/bin/python3", timeout: float = 30.0, sudo: str | None = "/usr/bin/sudo",
+                 trusted_uid: int = 0):
+        self.helper, self.python, self.timeout, self.trusted_uid = Path(helper), python, timeout, trusted_uid
+        self.prefix = (sudo, "-n") if sudo else ()
+
+    def _guard(self) -> None:
+        for p in (self.helper, self.helper.parent):
+            if p.is_symlink() or not p.exists():
+                raise ToolError("auxiliar de duração indisponível")
+            st = p.stat()
+            if st.st_uid != self.trusted_uid or st.st_mode & 0o022:
+                raise ToolError("auxiliar de duração não é confiável (dono/permissões); recusado")
+        if not self.helper.is_file():
+            raise ToolError("auxiliar de duração indisponível")
+
+    def _run(self, *args: str) -> str:
+        self._guard()
+        try:
+            r = subprocess.run([*self.prefix, self.python, "-I", "-S", str(self.helper), *args], capture_output=True, text=True,
+                               timeout=self.timeout, shell=False, env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
+                               stdin=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired as exc:
+            raise ToolError("auxiliar de duração excedeu o tempo limite") from exc
+        if r.returncode:
+            detail = ""
+            try:
+                detail = str(json.loads((r.stderr or "")[:2000].strip().splitlines()[-1]).get("error", ""))[:120]
+            except (ValueError, IndexError, AttributeError):
+                pass
+            raise ToolError(f"auxiliar recusou a operação (código {r.returncode})" + (f": {detail}" if detail else ""))
+        return (r.stdout or "")[:_MAX_OUT]
+
+    def set(self, number: str, seconds: int) -> None:
+        if number not in ("01", "02") or type(seconds) is not int or seconds not in OPTIONS:
+            raise ToolError("argumentos fora da lista permitida")
+        data = parse_helper_output(self._run("--set", number, str(seconds)))
+        item = data["courts"].get(number)
+        if not isinstance(item, dict) or item.get("duration") != seconds or item.get("source") != "ok":
+            raise ToolError("auxiliar não confirmou a gravação")
+
+    def check(self, number: str) -> int:
+        if number not in ("01", "02"):
+            raise ToolError("quadra fora da lista permitida")
+        return helper_duration(parse_helper_output(self._run("--check")), number)
+
+
+def parse_helper_output(output: str) -> dict:
+    try:
+        data = json.loads(output)
+    except ValueError as exc:
+        raise ToolError("saída do auxiliar não reconhecida") from exc
+    if (not isinstance(data, dict) or data.get("schema") != 1 or data.get("manifest") != "ok"
+            or not isinstance(data.get("courts"), dict)):
+        raise ToolError("saída do auxiliar não reconhecida")
+    return data
+
+
+def helper_duration(data: dict, number: str) -> int:
+    """Confirma cada motor INDEPENDENTEMENTE: fonte íntegra, duração 10/15/20/30 e motor ativo."""
+    item = data["courts"].get(number)
+    if not isinstance(item, dict):
+        raise ToolError("saída do auxiliar não reconhecida")
+    if item.get("source") != "ok":
+        raise ToolError("fonte de configuração não íntegra")
+    value = item.get("duration")
+    if type(value) is not int or value not in OPTIONS:
+        raise ToolError("duração fora das opções 10/15/20/30")
+    if item.get("engine") != "active":
+        raise ToolError("motor da quadra inativo")
+    return value
+
+
 # Formato REAL de `--check` (uma linha por motor; os serviços de botoeira/buffer são ignorados — as duas quadras compartilham
 # o Arduino e o replayagora-botoeira01.service, então 'replayagora-botoeira02.service: inactive' é esperado):
 #   Q01: fonte íntegra | duração 15s | replay active

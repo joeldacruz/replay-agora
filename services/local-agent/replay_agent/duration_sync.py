@@ -22,12 +22,12 @@ from pathlib import Path
 
 from .client import CentralClient, CentralRejected, CentralUnavailable, make_http
 from .creds import CredentialStore
-from .legacy_replay_duration import COURT_NUMBERS, ReplayTempoTool, plan_once, sync_once
+from .legacy_replay_duration import COURT_NUMBERS, PrivilegedHelperTool, ReplayTempoTool, plan_once, sync_once
 
 EXIT_OK, EXIT_IDENTITY, EXIT_ERROR, EXIT_CREDENTIAL, EXIT_CONFIG = 0, 65, 70, 77, 78
-_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
-_KEY = re.compile(r"^[A-Za-z0-9_]{1,40}$")
-_NODE = re.compile(r"^[A-Za-z0-9_.\-]{4,64}$")
+_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}\Z")
+_KEY = re.compile(r"^[A-Za-z0-9_]{1,40}\Z")
+_NODE = re.compile(r"^[A-Za-z0-9_.\-]{4,64}\Z")
 
 
 class ConfigError(ValueError):
@@ -64,6 +64,8 @@ def load_config(path) -> dict:
         raise ConfigError("tool.path deve ser caminho absoluto")
     if tool.get("sudo") is not None and (not isinstance(tool["sudo"], str) or not os.path.isabs(tool["sudo"])):
         raise ConfigError("tool.sudo deve ser caminho absoluto")
+    if tool.get("kind", "legacy") not in ("legacy", "helper"):
+        raise ConfigError("tool.kind deve ser 'legacy' ou 'helper'")
     courts = raw.get("courts", COURT_NUMBERS)
     if (not isinstance(courts, dict) or not courts or len(courts) > 2
             or any(not isinstance(k, str) or not _KEY.match(k) or v not in ("01", "02") for k, v in courts.items())
@@ -147,7 +149,10 @@ def main(argv=None, *, http=None, tool=None, out=None) -> int:
         client = CentralClient(http, creds["token"], c["node_id"], creds.get("signingKey"))
         if tool is None:
             t = cfg["tool"]
-            tool = ReplayTempoTool(t["path"], t.get("python", "/usr/bin/python3"), sudo=t.get("sudo"))
+            if t.get("kind", "legacy") == "helper":        # auxiliar privilegiado mínimo (padrão de produção)
+                tool = PrivilegedHelperTool(t["path"], t.get("python", "/usr/bin/python3"), sudo=t.get("sudo", "/usr/bin/sudo"))
+            else:
+                tool = ReplayTempoTool(t["path"], t.get("python", "/usr/bin/python3"), sudo=t.get("sudo"))
         kw = dict(expected_server_id=cfg["serverId"], expected_arena_id=cfg["arenaId"], court_numbers=cfg["courts"])
         try:
             if args.dry_run:
