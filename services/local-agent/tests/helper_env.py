@@ -68,7 +68,7 @@ def build_env() -> Env:
     e.canary = e.sysroot / "canary.txt"
     e.canary.write_text("NAO-ALTERAR\n")
     os.chmod(e.canary, 0o600)
-    e.policy = {"version": 1, "owner": e.owner_name, "toolSha256": "d" * 64,
+    e.policy = {"version": 1, "owner": e.owner_name,
                 "manifest": {"path": str(e.manifest_path), "require": {"phase": "active"}},
                 "courts": {nn: {"dir": str(e.dirs[nn]), "file": COURT_JSON[nn][0], "keyPath": COURT_JSON[nn][1],
                                 "unit": f"replayagora-replay{nn}.service"} for nn in ("01", "02")}}

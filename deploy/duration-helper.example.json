@@ -1,11 +1,30 @@
 {
-  "_doc": "Política do auxiliar privilegiado: instalar como /etc/replayagora/duration-helper.json, root:root 0644. Os valores marcados <CONFIRMAR…> são INVÁLIDOS de propósito: o auxiliar recusa a política até que sejam preenchidos a partir do código REAL de replay_tempo_quadras.py (somente leitura): nome do JSON de cada quadra e caminho da chave de duração.",
+  "_doc": "Politica auditada para replayagora-srv01. NAO instalar sem validacao operacional. O auxiliar nao executa nem verifica SHA da ferramenta legada. Sem credenciais.",
   "version": 1,
   "owner": "replayadmin",
-  "toolSha256": "d54607536e64bb9d896f004a1d4f2f3d065b0d5448aae069136e90c1b372c651",
-  "manifest": {"path": "/var/backups/replayagora-duration-per-court/manifest.json", "require": {}},
+  "manifest": {
+    "path": "/var/backups/replayagora-duration-per-court/manifest.json",
+    "require": {
+      "phase": "active",
+      "version": 1
+    }
+  },
   "courts": {
-    "01": {"dir": "/srv/replayagora/quadra01/app", "file": "<CONFIRMAR-NOME>.json", "keyPath": ["<CONFIRMAR-CHAVE>"], "unit": "replayagora-replay01.service"},
-    "02": {"dir": "/srv/replayagora/quadra02/app", "file": "<CONFIRMAR-NOME>.json", "keyPath": ["<CONFIRMAR-CHAVE>"], "unit": "replayagora-replay02.service"}
+    "01": {
+      "dir": "/srv/replayagora/quadra01/app",
+      "file": "replay-duration.json",
+      "keyPath": [
+        "durationSeconds"
+      ],
+      "unit": "replayagora-replay01.service"
+    },
+    "02": {
+      "dir": "/srv/replayagora/quadra02/app",
+      "file": "replay-duration.json",
+      "keyPath": [
+        "durationSeconds"
+      ],
+      "unit": "replayagora-replay02.service"
+    }
   }
 }

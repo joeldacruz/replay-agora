@@ -113,7 +113,7 @@ def load_json_obj(raw: bytes, what: str) -> dict:
 
 
 def validate_policy(pol: dict, data_prefix: str) -> dict:
-    allowed = {"version", "owner", "toolSha256", "manifest", "courts", "_doc"}
+    allowed = {"version", "owner", "manifest", "courts", "_doc"}
     if set(pol) - allowed or pol.get("version") != 1:
         raise Refuse(65, "política: versão ou campos desconhecidos")
     owner = pol.get("owner")

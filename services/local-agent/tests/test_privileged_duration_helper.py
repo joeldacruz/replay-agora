@@ -178,6 +178,7 @@ def mutate_policy(env, fn, mode=0o644):
     lambda p: p.update(comando="rm -rf /"),
     lambda p: p["manifest"].update(path="/etc/shadow"),
     lambda p: p["manifest"].update(require={"phase": ["active"]}),
+    lambda p: p.update(toolSha256="d" * 64),  # campo nao verificado deve ser recusado
 ])
 def test_invalid_or_unsafe_policy_is_refused(env, fn):
     mutate_policy(env, fn)
@@ -471,14 +472,16 @@ def test_sudoers_example_is_valid_and_exact():
         assert r.returncode == 0, r.stdout + r.stderr
 
 
-def test_example_policy_is_invalid_until_confirmed_and_units_are_consistent():
+def test_example_policy_is_valid_and_units_are_consistent():
     deploy = Path(__file__).resolve().parents[3] / "deploy"
     sys.path.insert(0, str(he.HELPER_SRC.parent))
     import replayagora_duration_helper as H
     pol = json.loads((deploy / "duration-helper.example.json").read_text())
-    with pytest.raises(H.Refuse) as exc:
-        H.validate_policy(pol, "/srv/replayagora/")
-    assert exc.value.code == 65
+    assert H.validate_policy(pol, "/srv/replayagora/") == pol
+    assert set(pol["courts"]) == {"01", "02"}
+    assert pol["courts"]["01"]["unit"] == "replayagora-replay01.service"
+    assert pol["courts"]["02"]["unit"] == "replayagora-replay02.service"
+    assert pol["manifest"]["require"] == {"phase": "active", "version": 1}
     unit = (deploy / "systemd" / "replayagora-duration-sync.service").read_text()
     assert "/run/replayagora-duration-helper" in unit and "NoNewPrivileges=false" in unit
     assert "/run/replayagora-duration-helper 0700 root root" in (deploy / "tmpfiles" / "replayagora-duration-helper.conf").read_text()

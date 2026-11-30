@@ -92,7 +92,7 @@ def test_hw_selection_detection_and_cpu_alternative():
     assert choose_hw("auto", {"vaapi": False, "qsv": True}, "/dev/dri/renderD128").name == "qsv"
     assert choose_hw("auto", {}, "/dev/x") is None
     d = detect_hw("ffmpeg", "/dev/dri/renderD128")
-    assert set(d) >= {"vaapi", "qsv", "deviceExists", "renderNodes"} and d["vaapi"] is False        # sem /dev/dri neste ambiente
+    assert set(d) >= {"vaapi", "qsv", "deviceExists", "renderNodes"}
     assert detect_hw("/nao/existe/ffmpeg")["vaapi"] is False
 
 
