@@ -3,9 +3,87 @@
 import { toast, copy, googleEnabled, googleStart, googleIdentity, googleLinkStart, googleUnlink } from '/shared/ui.js';
 import { el, icon, brand, waves, qrArt, thumb, fmt } from './kit.js?v=20261120-89W';
 
+import { updateHourOptions } from './hours-user.js?v=hours-by-court-20261129c';
+
 const state = { arena: '', court: '', date: '', hour: '', showAll: false, filtersOpen: false };
 const resetFilters = () => Object.assign(state, { court: '', date: '', hour: '', showAll: false, filtersOpen: false });
 let scannerStop = null;
+
+// RA_WATCH_SWIPE_V2: contexto efêmero da lista; nunca persiste credenciais.
+let watchList = null;
+const watchHash = id => '#/v/' + encodeURIComponent(id);
+function currentWatch(ctx, id) {
+  return watchList && watchList.token === ctx.api.token() &&
+    watchList.expected === String(id) ? watchList : null;
+}
+function saveWatchList(ctx, arena, items, id, card) {
+  const ids = [...new Set(items.map(x => String(x.id)))];
+  if (!ids.includes(String(id))) return;
+  watchList = {token: ctx.api.token(), arenaId: arena.id,
+    route: '#/arena/' + encodeURIComponent(arena.slug), ids,
+    expected: String(id), filters: {...state},
+    scroll: window.scrollY, rootScroll: ctx.root.scrollTop,
+    anchor: card?.getBoundingClientRect().top ?? null,
+    anchorId: String(id), switched: false, muted: false};
+}
+function watchReturn(ctx, arena) {
+  const w = watchList;
+  if (!w || w.token !== ctx.api.token() || w.arenaId !== arena.id || location.hash !== w.route) return null;
+  Object.assign(state, w.filters);
+  return w;
+}
+function restoreWatchScroll(ctx, list, w) {
+  if (!w) return;
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (watchList !== w || location.hash !== w.route || !list.isConnected) return;
+    // Restaura posição original; compensa inserções recentes acima do cartão.
+    ctx.root.scrollTop = w.rootScroll;
+    window.scrollTo(0, w.scroll);
+    const card = [...list.querySelectorAll('.j-replay')].find(c =>
+      c.querySelector('.j-replay-link')?.getAttribute('href') === watchHash(w.anchorId));
+    if (card && w.anchor !== null) {
+      const delta = card.getBoundingClientRect().top - w.anchor;
+      if (ctx.root.scrollHeight > ctx.root.clientHeight + 2 && getComputedStyle(ctx.root).overflowY.match(/auto|scroll/)) ctx.root.scrollTop += delta;
+      else window.scrollBy(0, delta);
+    }
+    if (watchList === w) watchList = null;
+  }));
+}
+addEventListener('hashchange', () => {
+  const w = watchList;
+  if (w && location.hash !== w.route && location.hash !== watchHash(w.expected)) watchList = null;
+});
+function swipeDirection(dx, dy) {
+  return Math.abs(dy) >= 55 && Math.abs(dy) > Math.abs(dx) * 1.35 ? (dy < 0 ? 1 : -1) : 0;
+}
+function wireWatchSwipe(player, ctx, id, w) {
+  if (!w || w.ids.length < 2) return;
+  let pointer = null, changing = false;
+  // Só a superfície do vídeo captura o gesto; os controles continuam normais.
+  player.style.touchAction = 'pan-x pinch-zoom';
+  player.addEventListener('pointerdown', e => {
+    if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
+    if (!e.isPrimary) { pointer = null; return; }
+    if (e.target.closest('button,input,a,select,textarea,.j-playback-bar,.j-player-msg')) { pointer = null; return; }
+    pointer = {id:e.pointerId, x:e.clientX, y:e.clientY};
+    // O toque tem captura implícita; não redirecionar cliques de duplo toque.
+  });
+  player.addEventListener('pointercancel', () => { pointer = null; });
+  player.addEventListener('pointerup', e => {
+    const p = pointer; pointer = null;
+    if (!p || p.id !== e.pointerId || changing || location.hash !== watchHash(id) || currentWatch(ctx,id) !== w) return;
+    const direction = swipeDirection(e.clientX-p.x, e.clientY-p.y);
+    if (!direction) return;
+    const next = w.ids[w.ids.indexOf(String(id)) + direction];
+    if (!next) return; // sem circular, sem sair do filtro
+    changing = true;
+    const old = player.querySelector('video');
+    if (old) { w.muted = old.muted; old.pause(); }
+    w.switched = true; w.expected = next;
+    location.replace(watchHash(next)); // mantém a entrada da lista no histórico
+  });
+}
+
 
 // ------------------------------------------------------------------------------------------ estrutura comum
 function stopScan() { if (scannerStop) { scannerStop(); scannerStop = null; } }
@@ -241,9 +319,11 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.q
 
 export async function journeyArena(params, ctx) {
   if (!ctx.api.token()) { sessionStorage.setItem('ra_pending_arena', params.slug); go('#/login'); return; }
-  if (!(await ctx.ensureMe())) return;
+  const arenaRouteAtOpen = location.hash;
+  if (!(await ctx.ensureMe()) || location.hash !== arenaRouteAtOpen) return;
   const root = ctx.root; shell(root, 'j-app--arena');
   const arenas = await ctx.api.get('/api/arenas');
+  if (location.hash !== arenaRouteAtOpen) return;
   validSelection(ctx, arenas);
   const arena = arenas.find((a) => a.slug === params.slug);
   if (!arena) {
@@ -256,20 +336,27 @@ export async function journeyArena(params, ctx) {
   }
   ctx.store.set('arena', arena.id);
   if (state.arena !== arena.id) { state.arena = arena.id; resetFilters(); }
-  const courts = await ctx.api.get('/api/arenas/' + encodeURIComponent(arena.id) + '/courts');
+  const returnList = watchReturn(ctx, arena);
+  const [courts, hours] = await Promise.all([ctx.api.get('/api/arenas/' + encodeURIComponent(arena.id) + '/courts'), ctx.api.get('/api/arenas/' + encodeURIComponent(arena.id) + '/open-hours').catch(() => null)]);
 
+  if (location.hash !== arenaRouteAtOpen) return;
   // --- filtros (Quadra → Data → Horário)
   const courtChips = el('div', { class: 'j-chips', role: 'radiogroup', 'aria-label': 'Quadra' });
   const chip = (id, label) => {
     const b = el('button', { class: 'j-chip' + (state.court === id ? ' is-on' : ''), type: 'button', role: 'radio', 'aria-checked': String(state.court === id) }, label);
-    b.addEventListener('click', () => { state.court = id; state.showAll = false; renderChips(); refresh(); });
+    b.addEventListener('click', () => { state.court = id; state.hour = updateHourOptions(hour, hours, state.date, state.court); state.showAll = false; renderChips(); refresh(); });
     return b;
   };
   const renderChips = () => courtChips.replaceChildren(chip('', 'Todas'), ...courts.map((c) => chip(c.id, c.label)));
   const date = el('input', { type: 'date', class: 'j-input', 'aria-label': 'Data', value: state.date });
-  const hour = el('select', { class: 'j-input', 'aria-label': 'Horário' }, el('option', { value: '' }, 'Todos os horários'),
-    Array.from({ length: 24 }, (_, h) => el('option', { value: String(h) }, `${String(h).padStart(2, '0')}:00 – ${String((h + 1) % 24).padStart(2, '0')}:00`)));
-  hour.value = state.hour;
+  const hour = el('select', { class: 'j-input', 'aria-label': 'Horário' });
+  const savedHour = state.hour;
+  state.hour = updateHourOptions(hour, hours, state.date, state.court);
+  // O select acaba de ser criado; restaura a opção anterior se ainda permitida.
+  if (Array.from(hour.options).some(option => option.value === savedHour)) {
+    hour.value = savedHour;
+    state.hour = savedHour;
+  }
   const clear = el('button', { class: 'j-link', type: 'button', hidden: '' }, 'Limpar filtros');
   const filters = el('section', { class: 'j-card j-filters', id: 'j-filters', 'aria-label': 'Filtros de replays' },
     el('p', { class: 'j-filters-path' }, 'Quadra → Data → Horário'),
@@ -285,10 +372,18 @@ export async function journeyArena(params, ctx) {
   const seeAll = el('button', { class: 'j-link', type: 'button' }, 'Ver todos ', icon('arrowRight', { size: 18 }));
   const list = el('div', { class: 'j-stack', 'aria-live': 'polite', 'aria-labelledby': 'j-list-title' });
   const note = el('p', { class: 'j-hint j-hint--dark' });
-  let request = 0;
+  let request = 0, visibleItems = [];
+  list.addEventListener('click', e => {
+    const link = e.target.closest('a[href^="#/v/"]');
+    if (!link || e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    const href = link.getAttribute('href');
+    const item = visibleItems.find(v => watchHash(v.id) === href);
+    if (item) saveWatchList(ctx, arena, visibleItems, item.id, link.closest('.j-replay'));
+  });
   const filtered = () => Boolean(state.court || state.date || state.hour !== '');
   async function refresh() {
     const mine = ++request;
+    visibleItems = [];
     const recent = !filtered() && !state.showAll;
     title.textContent = filtered() ? 'Replays encontrados' : state.showAll ? 'Todos os replays' : 'Replays Recentes';
     clear.toggleAttribute('hidden', !filtered());
@@ -296,10 +391,14 @@ export async function journeyArena(params, ctx) {
     const qs = new URLSearchParams({ arenaId: arena.id, limit: recent ? '5' : '50' });
     if (state.court) qs.set('courtId', state.court);
     if (state.date) qs.set('date', state.date);
-    if (state.hour !== '') { qs.set('fromHour', state.hour); qs.set('toHour', state.hour); }
+    if (state.hour.startsWith('m:')) {
+      const match = /^m:(\d+):(\d+)$/.exec(state.hour);
+      if (match && state.date) { qs.set('fromMinute', match[1]); qs.set('toMinute', match[2]); }
+    } else if (state.hour !== '') { qs.set('fromHour', state.hour); qs.set('toHour', state.hour); }
     try {
       const result = await ctx.api.get('/api/videos?' + qs);
-      if (mine !== request) return;
+      if (mine !== request || !list.isConnected || location.hash !== arenaRouteAtOpen) return;
+      visibleItems = result.items.slice();
       list.replaceChildren();
       seeAll.toggleAttribute('hidden', !(recent && result.nextCursor));
       if (!result.items.length) { list.append(el('p', { class: 'j-empty' }, filtered() ? 'Nenhum replay encontrado para os filtros selecionados.' : 'Ainda não há replays publicados nesta arena.')); return; }
@@ -310,9 +409,9 @@ export async function journeyArena(params, ctx) {
       if (result.nextCursor) note.textContent = 'Exibidos os primeiros 50 resultados. Ajuste os filtros para localizar outros horários.';
     } catch (e) { if (mine === request) list.replaceChildren(el('p', { class: 'j-empty' }, 'Erro ao buscar replays: ' + e.message)); }
   }
-  date.addEventListener('change', () => { state.date = date.value; state.showAll = false; refresh(); });
+  date.addEventListener('change', () => { state.date = date.value; state.hour = updateHourOptions(hour, hours, state.date, state.court); state.showAll = false; refresh(); });
   hour.addEventListener('change', () => { state.hour = hour.value; state.showAll = false; refresh(); });
-  clear.addEventListener('click', () => { Object.assign(state, { court: '', date: '', hour: '', showAll: false }); date.value = ''; hour.value = ''; renderChips(); refresh(); });
+  clear.addEventListener('click', () => { Object.assign(state, { court: '', date: '', hour: '', showAll: false }); date.value = ''; state.hour = updateHourOptions(hour, hours, '', state.court); renderChips(); refresh(); });
   seeAll.addEventListener('click', () => { state.showAll = true; refresh(); });
   renderChips();
 
@@ -320,7 +419,7 @@ export async function journeyArena(params, ctx) {
   const toFilters = el('button', { class: 'j-tile', type: 'button', 'aria-expanded': String(state.filtersOpen), 'aria-controls': 'j-filters' }, icon('court', { size: 30 }), el('span', {}, 'Quadras'));
   // Preseleciona hoje apenas ao abrir os filtros sem data definida.
   function todayForArena() {
-    const zone = arena.timezone || 'America/Sao_Paulo';
+    const zone = hours?.timezone || arena.timezone || 'America/Sao_Paulo';
     let parts;
     try {
       parts = new Intl.DateTimeFormat('en-US', {
@@ -343,6 +442,7 @@ export async function journeyArena(params, ctx) {
     if (state.filtersOpen && !state.date) {
       state.date = todayForArena();
       date.value = state.date;
+      state.hour = updateHourOptions(hour, hours, state.date, state.court);
       state.showAll = false;
       refresh();
     }
@@ -371,12 +471,19 @@ export async function journeyArena(params, ctx) {
         list, note, status())),
     bottomNav('/replays'));
   await refresh();
+  if (request === 1) restoreWatchScroll(ctx, list, returnList);
 }
 
 // ------------------------------------------------------------------------------------------ assistir: vídeo · baixar · compartilhar
 export async function journeyWatch(p, ctx) {
-  if (!(await ctx.ensureMe())) return;
-  const v = await ctx.api.get('/api/videos/' + p.id);
+  const routeAtOpen = location.hash;
+  if (!(await ctx.ensureMe()) || location.hash !== routeAtOpen) return;
+  let v;
+  try { v = await ctx.api.get('/api/videos/' + p.id); }
+  catch (e) { if (location.hash !== routeAtOpen) return; throw e; }
+  if (location.hash !== routeAtOpen) return;
+  const w = currentWatch(ctx, p.id);
+  const returnRoute = w ? w.route : '#/replays';
   const root = ctx.root; shell(root, 'j-app--watch');
   const playerBox = el('div', { class: 'j-player', 'aria-live': 'polite' });
   const actionStatus = el('p', { class: 'j-status', role: 'status', 'aria-live': 'polite' });
@@ -395,7 +502,8 @@ export async function journeyWatch(p, ctx) {
     for (let i = 0; i < 120 && start === location.hash; i++) {
       try {
         const job = await ctx.api.get('/api/exports/' + jobId);
-        if (job.status === 'ready') { const l = await ctx.api.post(`/api/exports/${jobId}/download-link`); actionStatus.textContent = 'Seu download está pronto.'; location.href = l.url; return; }
+        if (start !== location.hash) return;
+        if (job.status === 'ready') { const l = await ctx.api.post(`/api/exports/${jobId}/download-link`); if (start !== location.hash) return; actionStatus.textContent = 'Seu download está pronto.'; location.href = l.url; return; }
         if (job.status === 'failed') { actionStatus.textContent = 'Não foi possível preparar o download. ' + (job.error || ''); return; }
         actionStatus.textContent = 'Preparando vídeo… ' + (job.progress || 0) + '%';
       } catch (e) { actionStatus.textContent = 'Não foi possível consultar o download: ' + e.message; return; }
@@ -405,13 +513,14 @@ export async function journeyWatch(p, ctx) {
   downloadBtn.addEventListener('click', async () => {
     actionStatus.textContent = 'Preparando download…'; downloadBtn.disabled = true;
     try {
-      if (!v.sponsors?.length) { const l = await ctx.api.post(`/api/videos/${p.id}/download-link`); location.href = l.url; actionStatus.textContent = ''; }
+      if (!v.sponsors?.length) { const l = await ctx.api.post(`/api/videos/${p.id}/download-link`); if (location.hash !== routeAtOpen) return; location.href = l.url; actionStatus.textContent = ''; }
       else {
         // Áudio, volume, música e patrocinadores são definidos SOMENTE pela Gestão da Arena; o atleta recebe o padrão da arena.
         const opts = await ctx.api.get(`/api/videos/${p.id}/export-options`);
+        if (location.hash !== routeAtOpen) return;
         if (!opts.modes?.length) { actionStatus.textContent = 'O download está indisponível para este replay. Consulte a arena.'; return; }
         const job = await ctx.api.post(`/api/videos/${p.id}/exports`, { audioMode: opts.defaultMode, musicId: opts.defaultMusicId || null, originalVolume: opts.originalVolume, musicVolume: opts.musicVolume });
-        await waitDownload(job.id);
+        if (location.hash === routeAtOpen) await waitDownload(job.id);
       }
     } catch (e) { actionStatus.textContent = 'Download indisponível: ' + e.message; } finally { downloadBtn.disabled = unavailable; }
   });
@@ -445,7 +554,7 @@ export async function journeyWatch(p, ctx) {
   });
 
   root.append(
-    header({ title: 'Assistir replay', back: ['#/replays', 'Voltar aos replays'] }),
+    header({ title: 'Assistir replay', back: [returnRoute, 'Voltar aos replays'] }),
     el('div', { class: 'j-watch-body' },
       playerBox,
       el('div', { class: 'j-actions j-icon-actions',
@@ -462,6 +571,7 @@ export async function journeyWatch(p, ctx) {
       actionStatus),
 
     bottomNav('/replays'));
+  if (w) root.querySelector('.j-nav a[href="#/replays"]')?.setAttribute('href', returnRoute);
 
   // A orientacao e definida pelo desenvolvedor e recebida da API.
   // O ajuste manual, quando permitido, vale apenas para esta reproducao.
@@ -483,7 +593,7 @@ export async function journeyWatch(p, ctx) {
     type: 'button',
     'aria-label': 'Voltar aos replays',
     title: 'Voltar aos replays',
-    onclick: () => { location.hash = '#/replays'; }
+    onclick: () => { location.hash = returnRoute; }
   }, '←');
 
   const watchBody = root.querySelector('.j-watch-body');
@@ -506,6 +616,7 @@ export async function journeyWatch(p, ctx) {
   }
 
   applyOrientation();
+  wireWatchSwipe(playerBox, ctx, p.id, w);
 
   const retry = (msg) => el('div', { class: 'j-player-msg', role: 'status' }, el('strong', {}, 'Vídeo indisponível no momento'), el('span', {}, msg || 'A arena está temporariamente offline.'),
     el('button', { class: 'j-btn j-btn--primary j-btn--sm', type: 'button', onclick: () => journeyWatch(p, ctx) }, 'Tentar novamente'));
@@ -513,7 +624,7 @@ export async function journeyWatch(p, ctx) {
 
   let timer; const start = location.hash;
   const stale = () => { if (location.hash !== start) { clearTimeout(timer); return true; } return false; };
-  addEventListener('hashchange', () => clearTimeout(timer), { once: true });
+  addEventListener('hashchange', () => { clearTimeout(timer); const old = playerBox.querySelector('video'); if (old) { old.pause(); old.removeAttribute('src'); old.load(); } }, { once: true });
   // Barra customizada fora do elemento <video>: permanece horizontal em 0/90/180/270 graus.
   function playbackControls(video) {
     const toggle = el('button', { type: 'button', class: 'j-playback-btn',
@@ -561,16 +672,50 @@ export async function journeyWatch(p, ctx) {
         poster: v.thumbnailUrl || null,
         'aria-label': 'Replay'
       });
-      video.muted = false;
+      video.muted = Boolean(w?.switched && w.muted);
+      if (w && w.ids.length > 1) video.style.touchAction = 'pan-x pinch-zoom';
       video.autoplay = true;
       video.playsInline = true;
       video.addEventListener('volumechange', () => updateSound(video));
-      playerBox.replaceChildren(video, playbackControls(video));
+      const bar = playbackControls(video);
+      video.classList.add('j-playback-gesture');
+      video.tabIndex = 0;
+      const toggleBar = () => {
+        bar.hidden = !bar.hidden;
+        video.setAttribute('aria-label', bar.hidden
+          ? 'Replay. Enter mostra os controles.'
+          : 'Replay. Enter esconde os controles.');
+      };
+      video.setAttribute('aria-label', 'Replay. Enter esconde os controles.');
+      let firstTap = null;
+      video.addEventListener('click', (event) => {
+        const now = performance.now();
+        if (firstTap && now - firstTap.at <= 350 &&
+            Math.hypot(event.clientX - firstTap.x, event.clientY - firstTap.y) <= 36) {
+          firstTap = null;
+          toggleBar();
+        } else {
+          firstTap = { at: now, x: event.clientX, y: event.clientY };
+        }
+      });
+      video.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter' || event.repeat) return;
+        event.preventDefault();
+        firstTap = null;
+        toggleBar();
+      });
+      playerBox.replaceChildren(video, bar);
       soundBtn.disabled = false;
       updateSound(video);
       const playing = video.play();
       if (playing && typeof playing.catch === 'function') {
-        playing.catch(() => {
+        playing.catch(async () => {
+          if (!playerBox.contains(video) || location.hash !== start) return;
+          // A reprodução automática com áudio pode ser bloqueada após a troca.
+          if (w?.switched && !video.muted) {
+            video.muted = true;
+            try { await video.play(); return; } catch (_) { /* controle existente */ }
+          }
           if (!playerBox.contains(video) || location.hash !== start) return;
           const retryPlay = el('button', {
             class: 'j-watch-play-fallback',
@@ -617,8 +762,8 @@ async function googleCard(ctx) {
   const run = (fn) => async () => { try { await fn(); } catch (e) { toast(e.message, true); } };
   return el('section', { class: 'j-card j-pad', 'aria-label': 'Login com Google' }, el('h3', {}, 'Login com Google'),
     el('p', { class: 'j-hint j-hint--dark' }, g.linked ? `Vinculado (${g.email}). Você pode entrar com Google ou com e-mail e senha.` : 'Vincule sua conta Google para entrar sem senha.'),
-    g.linked ? el('button', { class: 'j-btn j-btn--outline', type: 'button', onclick: run(async () => { if (window.confirm('Desvincular o Google desta conta?')) { await googleUnlink(ctx.api); toast('Google desvinculado'); journeyProfile(ctx); } }) }, 'Desvincular Google')
-      : el('button', { class: 'j-btn j-btn--outline', type: 'button', onclick: run(() => googleLinkStart(ctx.api, 'user')) }, 'Vincular conta Google'));
+    g.linked ? el('button', { class: 'j-btn j-btn--outline-dark', type: 'button', onclick: run(async () => { if (window.confirm('Desvincular o Google desta conta?')) { await googleUnlink(ctx.api); toast('Google desvinculado'); journeyProfile(ctx); } }) }, 'Desvincular Google')
+      : el('button', { class: 'j-btn j-btn--outline-dark', type: 'button', onclick: run(() => googleLinkStart(ctx.api, 'user')) }, 'Vincular conta Google'));
 }
 
 export async function journeyProfile(ctx) {
@@ -637,6 +782,13 @@ export async function journeyProfile(ctx) {
           el('div', {}, el('dt', {}, 'Nome'), el('dd', {}, user.name || 'Não informado')),
           el('div', {}, el('dt', {}, 'E-mail da conta'), el('dd', {}, user.email || 'Não informado')))),
       gcard,
+      el('details', { class: 'j-card j-pad' },
+        el('summary', {}, el('strong', {}, 'Como usar o Replay Agora')),
+        el('ol', {},
+          el('li', {}, 'Em Arenas, selecione sua arena. Se ela não aparecer, use Adicionar arena e informe o código fornecido no local.'),
+          el('li', {}, 'Em Replays, escolha a quadra e abra o vídeo que quer assistir.'),
+          el('li', {}, 'Toque duas vezes na imagem para esconder ou mostrar a barra. Use os ícones do player para som, download e compartilhamento.'),
+          el('li', {}, 'Para entrar com Google em uma conta que já existe, entre com e-mail e senha e toque em Vincular conta Google no Perfil.'))),
       el('button', { class: 'j-btn j-btn--danger', type: 'button', onclick: () => { ctx.signOut(); go('#/login'); } }, icon('logout', { size: 24 }), 'Sair da conta')),
     bottomNav('/profile'));
 }
@@ -653,7 +805,7 @@ export function journeyAuth(mode, ctx, pre = {}) {
   const root = ctx.root; shell(root, 'j-app--auth');
   const login = mode === 'login';
   const err = el('p', { class: 'j-status j-status--err', role: 'alert' }, pre.err || '');
-  const gBtn = el('button', { class: 'j-btn j-btn--outline', type: 'button', hidden: '', onclick: () => googleStart('user') }, 'Continuar com Google');
+  const gBtn = el('button', { class: 'j-btn j-btn--outline-dark', type: 'button', hidden: '', onclick: () => googleStart('user') }, 'Continuar com Google');
   googleEnabled().then((on) => { if (on) gBtn.hidden = false; });
   const field = (label, props) => el('label', { class: 'j-field' }, el('span', { class: 'j-label' }, label), el('input', { class: 'j-input', ...props }));
   const form = el('form', { class: 'j-card j-pad j-form', novalidate: '' },

@@ -690,12 +690,106 @@ def put_settings(court_id: str, body: SettingsIn, a: Auth = Depends(platform_aut
     return court_out(db, c)
 
 
+
+
+# REPLAY_BULK_ASSIGN_V1
+class FrameBulkAssignIn(BaseModel):
+    frameId: str = Field(min_length=8, max_length=80)
+    scope: Literal["one", "all"]
+    courtId: str | None = None
+    expectedVersions: dict[str, int] = Field(default_factory=dict)
+
+
+@router.post("/arenas/{arena_id}/frames/assign-bulk")
+def assign_frame_to_courts(arena_id: str, body: FrameBulkAssignIn,
+                           a: Auth = Depends(platform_auth), db: Session = Depends(get_db)):
+    """Associa moldura por orientacao numa transacao unica, sem aplicar snapshot remoto.
+
+    Em especial: NUNCA altera cameras, servicos, Arduino, buffer, framesEnabled,
+    duracao de replay ou a associacao do OUTRO formato.
+    """
+    from ..models import Frame, FrameVersion
+    _arena(db, arena_id)
+    frame = db.get(Frame, body.frameId)
+    if not frame or frame.arena_id != arena_id or frame.deleted_at is not None:
+        raise HTTPException(404, "moldura nao encontrada nesta arena")
+    if not frame.available or frame.orientation not in ("vertical", "horizontal"):
+        raise HTTPException(409, "moldura indisponivel ou formato nao suportado")
+    version = db.get(FrameVersion, frame.current_version_id) if frame.current_version_id else None
+    if not version or version.frame_id != frame.id or version.arena_id != arena_id:
+        raise HTTPException(409, "moldura sem versao valida")
+    # O piloto vertical da Arena Vibe e padronizado para 1080x1920.
+    if frame.orientation == "vertical" and (version.width, version.height) != (1080, 1920):
+        raise HTTPException(409, "moldura vertical fora de 1080x1920: substitua a imagem antes de usar em todas")
+
+    all_courts = db.query(Court).filter(Court.arena_id == arena_id).order_by(Court.number, Court.id).all()
+    if body.scope == "all":
+        if body.courtId:
+            raise HTTPException(422, "courtId nao deve ser fornecido para todas as quadras")
+        targets = all_courts
+    else:
+        targets = [c for c in all_courts if c.id == body.courtId]
+
+    if not targets:
+        raise HTTPException(409, "nenhuma quadra valida nesta arena")
+    if len(targets) > 100:
+        raise HTTPException(422, "quantidade de quadras excede o limite")
+    ids = {c.id for c in targets}
+    if set(body.expectedVersions.keys()) != ids:
+        raise HTTPException(409, "lista de quadras mudou; atualize a pagina e tente novamente")
+    if any(type(v) is not int or v < 1 for v in body.expectedVersions.values()):
+        raise HTTPException(422, "versao de configuracao invalida")
+
+    field = CourtSetting.frame_v_id if frame.orientation == "vertical" else CourtSetting.frame_h_id
+    current = []
+    for court in targets:
+        cs = db.get(CourtSetting, court.id)
+        if not cs or cs.arena_id != arena_id:
+            raise HTTPException(409, f"quadra {court.label} sem configuracao; atualize o cadastro")
+        if cs.row_version != body.expectedVersions[court.id]:
+            raise HTTPException(409, f"configuracao de {court.label} mudou; recarregue antes de salvar")
+        current.append((court, cs))
+
+    updated = []
+    unchanged = []
+    for court, cs in current:
+        if (cs.frame_v_id if frame.orientation == "vertical" else cs.frame_h_id) == frame.id:
+            unchanged.append(court.label)
+            continue
+        affected = (db.query(CourtSetting)
+                    .filter(CourtSetting.court_id == court.id,
+                            CourtSetting.arena_id == arena_id,
+                            CourtSetting.row_version == body.expectedVersions[court.id])
+                    .update({field: frame.id,
+                             CourtSetting.row_version: body.expectedVersions[court.id] + 1,
+                             CourtSetting.updated_at: utcnow()}, synchronize_session=False))
+        if affected != 1:
+            db.rollback()
+            raise HTTPException(409, "conflito ao associar moldura; nenhuma quadra foi alterada")
+        updated.append(court.label)
+
+    if updated:
+        audit.record(db, a.user.id, arena_id, "platform.frame_bulk_assign", "frame", frame.id,
+                     {"scope": body.scope, "orientation": frame.orientation,
+                      "updatedCourts": updated, "unchangedCourts": unchanged,
+                      "versionId": version.id})
+    db.commit()
+    return {"ok": True, "frameId": frame.id, "orientation": frame.orientation,
+            "updatedCourts": updated, "unchangedCourts": unchanged,
+            "courtCount": len(targets), "remoteApplied": False,
+            "message": "Associacao salva. Distribuicao ao agente e agenda nao foram alteradas."}
+
 # =========================================================================================== configuração: rascunho, revisões, reversão
 class RevisionIn(BaseModel):
     expectedVersion: int
     note: str = Field("", max_length=200)
     apply: bool = False
     allowRestart: bool = False
+
+
+class ReplayWindowRevisionIn(BaseModel):
+    expectedVersion: int
+    settingsVersions: dict[str, int] = Field(min_length=1, max_length=200)
 
 
 class RevertIn(BaseModel):
@@ -710,10 +804,11 @@ def server_config(server_id: str, a: Auth = Depends(platform_auth), db: Session 
     s = _server(db, server_id)
     snap = rc.build_snapshot(db, s)
     lat, app = rc.latest(db, s.id), rc.active_applied(db, s.id)
+    last_full = rc.latest_full(db, s.id)
     out = {"serverId": s.id, "draft": snap, "errors": rc.validate_snapshot(snap), "latestVersion": lat.version if lat else 0,
            "latest": rc.rev_out(lat) if lat else None, "applied": rc.rev_out(app) if app else None,
            "diffAgainstApplied": rc.diff_snapshots(json.loads(app.snapshot_json) if app else None, snap),
-           "diffAgainstLatest": rc.diff_snapshots(json.loads(lat.snapshot_json) if lat else None, snap),
+           "diffAgainstLatest": rc.diff_snapshots(json.loads(last_full.snapshot_json) if last_full else None, snap),
            "state": rc.record_state(db, s)}
     db.commit()
     return out
@@ -726,6 +821,28 @@ def create_revision(server_id: str, body: RevisionIn, a: Auth = Depends(platform
         raise HTTPException(409, "servidor revogado: reemita as credenciais antes de aplicar configurações")
     rev = rc.create_revision(db, s, a.user.id, body.expectedVersion, body.note, body.apply, body.allowRestart)
     audit.record(db, a.user.id, s.arena_id, "platform.config_apply" if body.apply else "platform.config_save", "server", s.id, {"version": rev.version})
+    db.commit()
+    return rc.rev_out(rev, full=True)
+
+
+@router.post("/servers/{server_id}/replay-window-revisions", status_code=201)
+def create_replay_window_revision(server_id: str, body: ReplayWindowRevisionIn, a: Auth = Depends(platform_auth), db: Session = Depends(get_db)):
+    s = _server(db, server_id)
+    if s.status == "revoked":
+        raise HTTPException(409, "servidor revogado")
+    rows = (db.query(Court, CourtSetting).join(CourtSetting, CourtSetting.court_id == Court.id)
+            .filter(Court.arena_id == s.arena_id, Court.status == "active", CourtSetting.server_id == s.id)
+            .order_by(Court.number).all())
+    if not rows or {court.id: setting.row_version for court, setting in rows} != body.settingsVersions:
+        raise HTTPException(409, "As quadras ou janelas mudaram. Reabra a revisão antes de aplicar.")
+    snap = {"schema": rc.SCHEMA, "scope": rc.REPLAY_WINDOW_SCOPE, "serverId": s.id, "arenaId": s.arena_id,
+            "controllers": [], "courts": [
+                {"key": rc.court_key(court), "label": court.label, "active": True,
+                 "replay": {"preS": setting.pre_s, "postS": setting.post_s}}
+                for court, setting in rows
+            ]}
+    rev = rc.create_revision(db, s, a.user.id, body.expectedVersion, note="Somente duração dos replays", apply=True, snapshot=snap)
+    audit.record(db, a.user.id, s.arena_id, "platform.replay_window_apply", "server", s.id, {"version": rev.version})
     db.commit()
     return rc.rev_out(rev, full=True)
 

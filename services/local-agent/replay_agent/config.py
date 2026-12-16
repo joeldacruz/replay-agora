@@ -106,6 +106,7 @@ class ResourceCfg:
 
 @dataclass
 class CentralCfg:
+    replay_window_only: bool = False
     base_url: str = ""
     node_id: str = ""
     credentials_file: str = "/etc/replayagora/credentials.json"
@@ -211,6 +212,11 @@ def parse(data: dict) -> AgentCfg:
     if not (1 <= res.max_ffmpeg <= 16) or res.hwaccel not in HWACCEL or not (0 <= res.render_nice <= 19):
         errs.append("resources: max_ffmpeg em [1,16], hwaccel em none|auto|vaapi|qsv, render_nice em [0,19]")
     central = _mk(CentralCfg, data.get("central", {}), "central", errs)
+    if central.replay_window_only and (
+        not courts or not serial or any(s.mode != "log_tail" for s in serial)
+        or any(c.camera.mode != "external_dir" or c.clip.renderer != "internal" for c in courts)
+    ):
+        errs.append("central.replay_window_only exige buffers externos, corte interno e acionamento pelo journal")
     if central.base_url and not re.match(r"^(https://|http://(127\.0\.0\.1|localhost)([:/]|$))", central.base_url):
         errs.append("central.base_url deve usar https:// (http só para localhost em desenvolvimento)")
     if "data_dir" not in data:

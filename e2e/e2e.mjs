@@ -438,6 +438,8 @@ await step('portal: parâmetros de replay por menu; impacto da captura é inform
   assert.ok((await p.locator('.p-banner:visible').first().innerText()).includes('será reiniciada'), 'impacto informado');
   await p.check('input[name=fmt_vertical]');
   await p.click('button:has-text("Salvar configuração")'); await p.waitForSelector('.p-banner:has-text("pendentes de aplicação")');
+  const confirmation = p.locator('dialog[open]');
+  await confirmation.getByRole('button', { name: 'Cancelar', exact: true }).click();
 });
 await step('portal: importa as molduras Vibe Beach (PNG), edita a composição com prévia fiel e salva versão', async () => {
   await nav('Molduras e Identidade Visual'); await p.waitForSelector('h1:has-text("Molduras")');
@@ -459,6 +461,8 @@ await step('portal: associa molduras à Quadra 01 (horizontal e vertical)', asyn
   await nav('Replay e Captura'); await p.waitForSelector('select[name=frameHId]');
   await p.selectOption('select[name=frameHId]', { label: 'Vibe Beach Horizontal' }); await p.selectOption('select[name=frameVId]', { label: 'Vibe Beach Vertical' });
   await p.click('button:has-text("Salvar configuração")'); await p.waitForSelector('.p-banner:has-text("pendentes de aplicação")');
+  const confirmation = p.locator('dialog[open]');
+  await confirmation.getByRole('button', { name: 'Cancelar', exact: true }).click();
 });
 await step('portal: salva e aplica — o agente confirma a versão ativa (salvo ≠ aplicado)', async () => {
   await nav('Servidores Locais'); await p.click('.p-card:has-text("srv-e2e")'); await p.click('a.p-tab:has-text("Configuração")');
@@ -477,6 +481,8 @@ await step('portal: controlador e quadra aparecem como aplicados; teste de comun
 await step('portal: servidor desconectado — alteração fica pendente (não finge aplicada) e é entregue na reconexão', async () => {
   stopAgent();
   await nav('Replay e Captura'); await p.waitForSelector('input[name=preS]'); await p.fill('input[name=preS]', '5'); await p.click('button:has-text("Salvar configuração")'); await p.waitForSelector('.p-banner:has-text("pendentes de aplicação")');
+  const confirmation = p.locator('dialog[open]');
+  await confirmation.getByRole('button', { name: 'Cancelar', exact: true }).click();
   await nav('Servidores Locais'); await p.click('.p-card:has-text("srv-e2e")'); await p.click('a.p-tab:has-text("Configuração")');
   await p.click('button:has-text("Salvar e aplicar")'); await p.click('dialog button[type=submit]'); await p.waitForSelector('text=Aguardando');
   await p.reload(); await p.waitForSelector('.p-banner:has-text("Pendente de aplicação")', { timeout: 15000 }).catch(() => {});

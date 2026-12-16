@@ -744,3 +744,35 @@ body.j-body {
 }
 .j-thumb[data-rotation="270"] img { transform: rotate(270deg) scale(.625); }
 .j-thumb[data-rotation="180"] img { transform: rotate(180deg); }
+
+/* Dois toques no vídeo alternam a barra, inclusive sobre a moldura vertical. */
+.j-app--watch .j-player .j-playback-bar[hidden] {
+  display: none !important;
+}
+.j-app--watch .j-player video.j-playback-gesture {
+  touch-action: manipulation;
+}
+.j-app--watch .j-player video.j-playback-gesture:focus-visible {
+  outline: 2px solid #ff7661;
+  outline-offset: -2px;
+}
+
+
+/* Replay: ações acima do rodapé de patrocinadores */
+@media (max-width: 768px) and (orientation: portrait) {
+  .j-app--watch .j-watch-body .j-actions.j-icon-actions {
+    top: auto !important;
+    bottom: max(130px, 21%) !important;
+    gap: 9px !important;
+    transform: none !important;
+  }
+  .j-app--watch .j-actions.j-icon-actions .j-icon-action {
+    flex: 0 0 44px !important;
+    width: 44px !important;
+    height: 44px !important;
+  }
+  .j-app--watch .j-actions.j-icon-actions .j-icon-action svg {
+    width: 22px !important;
+    height: 22px !important;
+  }
+}

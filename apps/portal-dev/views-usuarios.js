@@ -2,6 +2,8 @@
 // Somente apresentação: toda regra (escopo, último gestor, elevação, MFA) é validada no backend.
 import { el, icon, fmt, pill, badge, toast, sheet, confirmSheet, fld, input, select, check, empty, table, section, kv } from './kit.js';
 
+import { arenaHoursPanel } from './arena-hours-admin.js?v=hours-by-court-20261129c';
+
 const P = '/api/platform';
 export const ROLE = { arena_admin: 'Gestor', arena_operator: 'Operador', user: 'Usuário (jogador)', global_admin: 'Admin global' };
 const AUTH = { password: 'E-mail e senha', google: 'Google', both: 'E-mail/senha + Google' };
@@ -174,7 +176,7 @@ export async function arenaDetalhe(ctx, params) {
         if (!(await confirmSheet('Remover a logomarca principal da arena?', 'Remover'))) return;
         await ctx.api.del(`${P}/arenas/${a.id}/logo`); toast('Logomarca removida'); ctx.go();
       }) }, 'Remover logomarca') : ''));
-    body = el('div', { class: 'p-list' }, section('Dados da Arena', f), section('Logomarca da arena', logoForm));
+    body = el('div', { class: 'p-list' }, section('Dados da Arena', f), await arenaHoursPanel(ctx, a), section('Logomarca da arena', logoForm));
   } else if (tab === 'usuarios') {
     body = section('Gestores e Usuários', await membersPanel(ctx, a));
   } else if (tab === 'quadras') {

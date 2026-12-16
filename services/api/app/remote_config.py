@@ -221,8 +221,21 @@ def latest(db: Session, server_id: str) -> ConfigRevision | None:
     return db.query(ConfigRevision).filter_by(server_id=server_id).order_by(ConfigRevision.version.desc()).first()
 
 
+REPLAY_WINDOW_SCOPE = "replay_window"
+
+
+def revision_scope(snapshot: dict) -> str:
+    return snapshot.get("scope", "full")
+
+
+def latest_full(db: Session, server_id: str) -> ConfigRevision | None:
+    rows = db.query(ConfigRevision).filter_by(server_id=server_id).order_by(ConfigRevision.version.desc())
+    return next((r for r in rows if revision_scope(json.loads(r.snapshot_json)) == "full"), None)
+
+
 def active_applied(db: Session, server_id: str) -> ConfigRevision | None:
-    return (db.query(ConfigRevision).filter_by(server_id=server_id, status="aplicado").order_by(ConfigRevision.version.desc()).first())
+    rows = db.query(ConfigRevision).filter_by(server_id=server_id, status="aplicado").order_by(ConfigRevision.version.desc())
+    return next((r for r in rows if revision_scope(json.loads(r.snapshot_json)) == "full"), None)
 
 
 def create_revision(db: Session, server: LocalServer, user_id: str, expected: int, note: str = "", apply: bool = False,
@@ -232,7 +245,8 @@ def create_revision(db: Session, server: LocalServer, user_id: str, expected: in
     if expected != cur_v:
         raise bad("A configuração mudou desde que você abriu a tela. Recarregue para ver a versão mais recente.", 409, currentVersion=cur_v)
     snap = snapshot if snapshot is not None else build_snapshot(db, server)
-    errs = validate_snapshot(snap)
+    scope = revision_scope(snap)
+    errs = validate_snapshot(snap) if scope == "full" else []
     if errs:
         raise HTTPException(422, {"message": "Configuração inválida", "errors": errs})
     rev = ConfigRevision(arena_id=server.arena_id, server_id=server.id, version=cur_v + 1, status="pendente" if apply else "salvo",
@@ -240,15 +254,17 @@ def create_revision(db: Session, server: LocalServer, user_id: str, expected: in
                          created_by=user_id, reverted_from=reverted_from)
     db.add(rev)
     if apply:
-        supersede_pending(db, server.id, keep_version=rev.version)
+        supersede_pending(db, server.id, keep_version=rev.version, scope=scope)
     db.flush()
     return rev
 
 
-def supersede_pending(db: Session, server_id: str, keep_version: int) -> None:
+def supersede_pending(db: Session, server_id: str, keep_version: int, scope: str = "full") -> None:
     """Uma versão mais nova pendente substitui as anteriores ainda NÃO aplicadas (evita reaplicar operações antigas)."""
     for r in db.query(ConfigRevision).filter(ConfigRevision.server_id == server_id, ConfigRevision.status.in_(("pendente", "enviado")),
                                              ConfigRevision.version < keep_version).all():
+        if revision_scope(json.loads(r.snapshot_json)) != scope:
+            continue
         r.status, r.error, r.finished_at = "substituido", "substituída por versão mais nova antes de ser aplicada", utcnow()
 
 
@@ -257,7 +273,7 @@ def apply_revision(db: Session, server: LocalServer, rev: ConfigRevision, expect
         raise HTTPException(404, "revisão não encontrada")
     if rev.status != "salvo":
         raise bad(f"somente revisões salvas podem ser aplicadas (estado atual: {rev.status})", 409)
-    cur = latest(db, server.id)
+    cur = latest_full(db, server.id)
     if cur and cur.version != rev.version:
         raise bad("existe uma versão mais nova; aplique a mais recente ou reverta de forma explícita", 409, currentVersion=cur.version)
     rev.status = "pendente"
@@ -269,6 +285,8 @@ def revert_to(db: Session, server: LocalServer, user_id: str, target_version: in
     if not target or target.status in ("pendente", "enviado", "recebido", "aplicando"):
         raise HTTPException(404, "versão não encontrada")
     snap = json.loads(target.snapshot_json)
+    if revision_scope(snap) != "full":
+        raise bad("Reenvie as janelas desejadas em Replay e Captura.", 409)
     rev = create_revision(db, server, user_id, expected, note=f"Reversão para a versão {target_version}", apply=apply, snapshot=snap, reverted_from=target_version)
     # a versão aplicada que está sendo desfeita passa a 'revertido' (histórico preserva o snapshot)
     cur = active_applied(db, server.id)
@@ -283,8 +301,10 @@ def rev_out(r: ConfigRevision, full: bool = False) -> dict:
            "createdAt": r.created_at.isoformat() + "Z", "sentAt": r.sent_at and r.sent_at.isoformat() + "Z",
            "receivedAt": r.received_at and r.received_at.isoformat() + "Z", "finishedAt": r.finished_at and r.finished_at.isoformat() + "Z",
            "result": json.loads(r.result_json) if r.result_json else None}
+    snapshot = json.loads(r.snapshot_json)
+    out["scope"] = revision_scope(snapshot)
     if full:
-        out["snapshot"] = json.loads(r.snapshot_json)
+        out["snapshot"] = snapshot
     return out
 
 

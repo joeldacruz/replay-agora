@@ -105,17 +105,7 @@ class ArenaGate:
     def __init__(self, *roles: str):
         self.roles = roles or ARENA_STAFF
 
-    def __call__(self, arena_id: str, a: Auth = Depends(arena_or_platform_auth), db: Session = Depends(get_db)):
-        if a.app == "platform":
-            arena = db.get(Arena, arena_id)
-
-            if not arena:
-                raise HTTPException(404, "arena nao encontrada")
-
-            if arena.status != "active":
-                raise HTTPException(403, "arena suspensa")
-
-            return ArenaCtx(a.user, arena, None)
+    def __call__(self, arena_id: str, a: Auth = Depends(arena_auth), db: Session = Depends(get_db)):
 
         arena, m = arena_context(
             db, a.user, arena_id, self.roles

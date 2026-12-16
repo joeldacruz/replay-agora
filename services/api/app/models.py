@@ -414,6 +414,7 @@ class LocalServer(Base):
     applied_version: Mapped[int] = mapped_column(Integer, default=0)            # versão de configuração CONFIRMADA pelo agente
     inventory_json: Mapped[str | None] = mapped_column(Text, nullable=True)     # dispositivos/serviços informados pelo agente (sem segredos)
     inventory_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    duration_sync_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class ServerEvent(Base):
@@ -666,3 +667,34 @@ class IntegrationSetting(Base):
     value_enc: Mapped[str] = mapped_column(Text)
     updated_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+REPLAY_DURATION_OPTIONS = (10, 15, 20, 30)
+
+REPLAY_DURATION_DEFAULT = 15
+
+
+class CourtReplayDuration(Base):
+    """Duração do replay do MOTOR LEGADO de UMA quadra (replay.py/`replay_tempo_quadras.py`) e sua sincronização.
+
+    É o ÚNICO dono deste valor. `court_settings.pre_s/post_s` pertencem ao Portal Dev e à janela do AgentService
+    (antes + depois do acionamento) e NÃO são lidos nem gravados aqui. `applied_*` só é preenchido por resposta do agente;
+    `observed_*` é a leitura do motor informada pelo agente SEM ordem da central (não é pedido nem confirmação).
+    state: observed (só leitura) | pending | delivered | applied | failed. Sem linha = 'unverified' (nunca presumir 15 s).
+    """
+    __tablename__ = "court_replay_durations"
+    court_id: Mapped[str] = mapped_column(ForeignKey("courts.id", ondelete="CASCADE"), primary_key=True)
+    arena_id: Mapped[str] = mapped_column(String(32), index=True)
+    server_id: Mapped[str] = mapped_column(ForeignKey("local_servers.id", ondelete="CASCADE"), index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)               # 0 = só observação; incrementa a cada novo pedido
+    requested_s: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    state: Mapped[str] = mapped_column(String(10), default="pending")
+    requested_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    requested_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    applied_s: Mapped[int | None] = mapped_column(Integer, nullable=True)  # valor LIDO do motor após aplicar o pedido
+    applied_version: Mapped[int] = mapped_column(Integer, default=0)
+    applied_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    error: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    observed_s: Mapped[int | None] = mapped_column(Integer, nullable=True)  # última leitura do motor (reconciliação/deriva)
+    observed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+

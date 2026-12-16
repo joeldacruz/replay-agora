@@ -84,7 +84,7 @@ async function configTab(ctx, s) {
   onSubmit: async (fd) => { await ctx.api.post(`${P}/servers/${s.id}/revert`, { targetVersion: r.version, expectedVersion: c.latestVersion, allowRestart: fd.get('allowRestart') === 'on' }); toast('Reversão enviada'); ctx.go(); } });
   const diffRows = (d) => d.map((x) => el('div', {}, x.change ? el('span', {}, `${x.scope === 'courts' ? 'Quadra' : 'Controlador'} `, el('b', {}, x.item), ` ${x.change}`) : el('span', {}, `${x.scope === 'courts' ? 'Quadra' : 'Controlador'} `, el('b', {}, x.item), ' · ', el('code', {}, x.field), ': ', String(x.before ?? '—'), ' → ', el('b', {}, String(x.after ?? '—')))));
   return el('div', { class: 'p-list' },
-    c.applied ? el('div', { class: 'p-banner p-banner--ok' }, `Versão aplicada e confirmada pelo agente: v${c.applied.version}.`) : el('div', { class: 'p-banner' }, 'Nenhuma configuração foi aplicada neste servidor ainda.'),
+    c.applied ? el('div', { class: 'p-banner p-banner--ok' }, `Versão aplicada e confirmada pelo agente: v${c.applied.version}.`) : el('div', { class: 'p-banner' }, 'Nenhuma configuração completa foi aplicada neste servidor ainda.'),
     c.latest && ['pendente', 'enviado', 'recebido', 'aplicando'].includes(c.latest.status) ? el('div', { class: 'p-banner' }, `A versão v${c.latest.version} está "${c.latest.status}". ${s.state === 'online' ? 'Aguardando confirmação do agente.' : 'O servidor está desconectado: a alteração será entregue quando ele reconectar.'}`) : '',
     c.latest?.status === 'falha' ? el('div', { class: 'p-banner p-banner--bad' }, `Falha ao aplicar a v${c.latest.version}: ${c.latest.error || 'sem detalhe'}. A configuração anterior foi preservada.`) : '',
     el('div', { class: 'p-two' }, section('Alterações ainda não aplicadas', c.diffAgainstApplied.length ? el('div', { class: 'p-diff' }, diffRows(c.diffAgainstApplied)) : empty('Rascunho igual à versão aplicada.'),
@@ -92,7 +92,7 @@ async function configTab(ctx, s) {
       el('div', { class: 'p-row' }, el('button', { class: 'p-btn p-btn--outline', type: 'button', disabled: !!c.errors.length || (!c.diffAgainstLatest.length && !!c.latest), onclick: () => saveSheet(false) }, 'Salvar versão'),
         el('button', { class: 'p-btn p-btn--primary', type: 'button', disabled: !!c.errors.length || (!c.diffAgainstLatest.length && !!c.latest), onclick: () => saveSheet(true) }, 'Salvar e aplicar'))),
     section('Histórico de versões', hist.length ? el('div', { class: 'p-list' }, hist.map((r) => el('div', { class: 'p-item' }, pill(r.status), el('span', { class: 'p-item-main' }, el('strong', {}, `v${r.version}${r.revertedFrom ? ` · reversão da v${r.revertedFrom}` : ''}`), el('small', {}, `${fmt.dt(r.createdAt)} · ${r.note || 'sem observação'}${r.error ? ' · ' + r.error : ''}`)),
-      ['aplicado', 'substituido', 'revertido', 'falha'].includes(r.status) && r.version !== c.applied?.version ? el('button', { class: 'p-btn p-btn--outline p-btn--sm', type: 'button', onclick: () => revert(r) }, icon('undo', { size: 14 }), 'Reverter') : ''))) : empty('Sem versões.'))));
+      r.scope !== 'replay_window' && ['aplicado', 'substituido', 'revertido', 'falha'].includes(r.status) && r.version !== c.applied?.version ? el('button', { class: 'p-btn p-btn--outline p-btn--sm', type: 'button', onclick: () => revert(r) }, icon('undo', { size: 14 }), 'Reverter') : ''))) : empty('Sem versões.'))));
 }
 
 async function devicesTab(ctx, s) {
@@ -286,11 +286,52 @@ export async function botoeiras(ctx) {
 
 // ================================================================================== Replay e Captura
 const RESTART_FIELDS = ['bufferS', 'segmentS', 'reconnectMinS', 'reconnectMaxS'];
+function confirmReplayApply(ctx, arenaName, court, courts) {
+  const saved = court.settings;
+  const server = ctx.S.servers.find((s) => s.id === saved.serverId);
+  const linked = courts.filter((item) => item.settings?.serverId === saved.serverId && (item.status ?? 'active') === 'active');
+  const settingsVersions = Object.fromEntries(linked.map((item) => [item.id, item.settings.version]));
+  let applying = false;
+  const dialog = sheet({
+    title: 'Confirmar aplicação da configuração',
+    submit: 'Confirmar aplicação',
+    fields: [
+      kv('Arena', arenaName),
+      kv('Quadra', court.label),
+      kv('Servidor', server?.name || saved.serverId || 'Sem vínculo'),
+      kv('Configuração', `Replay e Captura · v${saved.version}`),
+      kv('Janela do replay', `${saved.preS} s antes / ${saved.postS} s depois`),
+      ...linked.filter((item) => item.id !== court.id).map((item) =>
+        kv(item.label, `${item.settings.preS} s antes / ${item.settings.postS} s depois`)),
+      el('p', { class: 'p-lead' }, saved.serverId
+        ? 'A confirmação envia somente a janela de replay das quadras listadas. Câmeras, buffers e Arduino continuam sob controle local.'
+        : 'Vincule um servidor local para poder aplicar esta configuração.'),
+    ],
+    onSubmit: async () => {
+      const path = `${P}/servers/${saved.serverId}`;
+      const closeButtons = dialog.form.querySelectorAll('button[type=button]');
+      applying = true;
+      closeButtons.forEach((button) => { button.disabled = true; });
+      try {
+        const config = await ctx.api.get(`${path}/config`);
+        await ctx.api.post(`${path}/replay-window-revisions`, { expectedVersion: config.latestVersion, settingsVersions });
+        toast('Configuração enviada — aguardando o agente');
+      } finally {
+        applying = false;
+        closeButtons.forEach((button) => { button.disabled = false; });
+      }
+    },
+  });
+  if (!saved.serverId || !settingsVersions[court.id]) dialog.form.querySelector('[type=submit]').disabled = true;
+  dialog.dlg.addEventListener('cancel', (e) => { if (applying) e.preventDefault(); });
+}
+
 export async function replayCaptura(ctx) {
   const { S } = ctx;
   await needArena(ctx, async () => {
     const [courts, frames] = await Promise.all([courtsOf(ctx), ctx.api.get(`${P}/frames?arenaId=${S.arenaId}`)]);
     if (!courts.length) return ctx.shell({ title: 'Replay e Captura', content: empty('Cadastre quadras primeiro.', el('a', { class: 'p-btn p-btn--primary', href: '#/quadras' }, 'Quadras')) });
+    const arenaName = ctx.arena()?.name || S.arenaId;
     const sel = ctx.ls.get('court:' + S.arenaId);
     let cur = courts.find((c) => c.id === sel) || courts[0];
     const holder = el('div');
@@ -299,16 +340,33 @@ export async function replayCaptura(ctx) {
       const hOpts = [['', 'sem moldura'], ...frames.filter((f) => f.orientation !== 'vertical').map((f) => [f.id, f.name])];
       const vOpts = [['', 'sem moldura'], ...frames.filter((f) => f.orientation !== 'horizontal').map((f) => [f.id, f.name])];
       const note = el('div', { class: 'p-banner', hidden: true });
+      const save = el('button', { class: 'p-btn p-btn--primary', type: 'submit' }, 'Salvar configuração');
       const f = el('form', { class: 'p-list', onsubmit: ctx.guard(async (e) => {
-        e.preventDefault(); const o = Object.fromEntries(new FormData(f));
-        const body = { expectedVersion: cs.version, serverId: o.serverId || null, preS: +o.preS, postS: +o.postS, closeCountdownS: +o.closeCountdownS, bufferS: +o.bufferS, segmentS: +o.segmentS, storageLimitMb: o.storageLimitMb ? +o.storageLimitMb : null,
+        e.preventDefault();
+        if (save.disabled) return;
+        const previous = c.settings || cs;
+        const o = Object.fromEntries(new FormData(f));
+        const body = { expectedVersion: previous.version, serverId: o.serverId || null, preS: +o.preS, postS: +o.postS, closeCountdownS: +o.closeCountdownS, bufferS: +o.bufferS, segmentS: +o.segmentS, storageLimitMb: o.storageLimitMb ? +o.storageLimitMb : null,
           retentionDays: +o.retentionDays, audioMode: o.audioMode, exportFormats: ['horizontal', 'vertical'].filter((k) => o['fmt_' + k] === 'on'), priority: +o.priority, reconnectMinS: +o.reconnectMinS, reconnectMaxS: +o.reconnectMaxS,
           frameHId: o.frameHId || null, frameVId: o.frameVId || null, framesEnabled: o.framesEnabled === 'on', outH: o.outH, outV: o.outV };
-        const r = await ctx.api.put(`${P}/courts/${c.id}/settings`, body);
-        Object.assign(c, r); toast('Configuração salva. Ela só vale no servidor depois de aplicada.');
-        note.hidden = false; note.replaceChildren('Alterações salvas e pendentes de aplicação. ', el('a', { href: `#/servidores/${body.serverId}/configuracao`, style: 'text-decoration:underline' }, 'Revisar e aplicar no servidor'));
+        save.disabled = true;
+        try {
+          const saved = await ctx.api.put(`${P}/courts/${c.id}/settings`, body);
+          Object.assign(c, saved);
+          if (!f.isConnected) return;
+          const settings = saved.settings;
+          toast('Configuração salva. Ela só vale no servidor depois de aplicada.');
+          note.hidden = false;
+          if (settings.serverId) {
+            note.replaceChildren('Alterações salvas e pendentes de aplicação. ', el('button', { type: 'button', class: 'p-btn p-btn--outline', onclick: () => confirmReplayApply(ctx, arenaName, saved, courts) }, 'Revisar e aplicar duração'));
+          } else {
+            note.textContent = 'Configuração salva. Vincule um servidor local para poder aplicá-la.';
+          }
+        } finally {
+          save.disabled = false;
+        }
       }), oninput: () => {
-        const o = Object.fromEntries(new FormData(f)); const changed = RESTART_FIELDS.filter((k) => String(o[k]) !== String(cs[k]));
+        const o = Object.fromEntries(new FormData(f)); const changed = RESTART_FIELDS.filter((k) => String(o[k]) !== String((c.settings || cs)[k]));
         note.hidden = !changed.length; if (changed.length) note.textContent = `Impacto: ao aplicar, a captura da quadra ${c.label} será reiniciada (somente esta quadra; as demais não são afetadas).`;
       } },
       section('Servidor e tempos do replay', el('div', { class: 'p-fields' }, fld('Servidor local', select('serverId', [['', 'não vinculado'], ...S.servers.map((s) => [s.id, s.name])], cs.serverId || '')),
@@ -322,7 +380,7 @@ export async function replayCaptura(ctx) {
         el('div', { class: 'p-field' }, el('span', {}, 'Formatos de exportação'), check('fmt_horizontal', 'Horizontal', cs.exportFormats.includes('horizontal')), check('fmt_vertical', 'Vertical', cs.exportFormats.includes('vertical')))),
         el('div', { class: 'p-fields' }, fld('Moldura horizontal', select('frameHId', hOpts, cs.frameHId || '')), fld('Resolução horizontal', input('outH', { value: cs.outH, pattern: '\\d{3,4}x\\d{3,4}' })), fld('Moldura vertical', select('frameVId', vOpts, cs.frameVId || '')), fld('Resolução vertical', input('outV', { value: cs.outV, pattern: '\\d{3,4}x\\d{3,4}' }))),
         check('framesEnabled', 'Aplicar molduras nas exportações desta quadra', cs.framesEnabled), el('p', { class: 'p-muted' }, 'A composição é feita no servidor local, na exportação, sem alterar o vídeo original nem o buffer. Exige recodificação do vídeo.')),
-      note, el('div', { class: 'p-row' }, el('button', { class: 'p-btn p-btn--primary', type: 'submit' }, 'Salvar configuração'), el('a', { class: 'p-btn p-btn--outline', href: '#/molduras' }, 'Biblioteca de molduras')));
+      note, el('div', { class: 'p-row' }, save, el('a', { class: 'p-btn p-btn--outline', href: '#/molduras' }, 'Biblioteca de molduras')));
       holder.replaceChildren(f);
     };
     ctx.shell({ title: 'Replay e Captura', subtitle: 'Parâmetros por quadra: tempos, buffer, retenção, áudio, reconexão e molduras.', content: el('div', { class: 'p-list' }, ctxBar(ctx, el('span', {}, 'Quadra: ', el('b', { id: 'court-name' }, cur.label))),

@@ -1,0 +1,14 @@
+.ra-install-button { color:#173e75; background:#fff; border:1px solid #cbd7e8; width:100%; margin-top:8px; }
+.j-welcome-actions .ra-install-button { color:#fff; background:transparent; border-color:#fff; }
+.ra-install-dialog { position:fixed; inset:0; margin:auto; width:min(92vw,440px); max-height:85vh; max-height:85dvh; overflow:auto; box-sizing:border-box; padding:22px; border:0; border-radius:18px; background:#fff; color:#142b4a; font:inherit; box-shadow:0 15px 60px #00194155; }
+.ra-install-dialog::backdrop { background:#011941b3; }
+.ra-install-dialog h2 { margin:0 0 10px; font-size:1.35rem; }
+.ra-install-dialog h3 { margin:16px 0 6px; font-size:1.05rem; }
+.ra-install-dialog p { font-size:.92rem; line-height:1.45; margin:8px 0; }
+.ra-install-dialog ol { padding-left:1.4rem; line-height:1.45; }
+.ra-install-dialog li { margin-bottom:8px; }
+.ra-install-choices { display:flex; gap:8px; margin:12px 0; }
+.ra-install-choice { flex:1; border:1px solid #cbd7e8; border-radius:10px; padding:10px 4px; min-height:44px; background:#f5f8fc; color:#173e75; font:inherit; font-weight:600; }
+.ra-install-note { border-left:3px solid #ff675b; padding-left:9px; }
+.ra-install-dialog .j-btn { margin-top:12px; width:100%; }
+.ra-install-dialog button:focus-visible, .ra-install-button:focus-visible { outline:3px solid #3374cd; outline-offset:3px; }

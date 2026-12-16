@@ -7,7 +7,7 @@ from datetime import timedelta
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import and_, func, or_, update
+from sqlalchemy import and_, func, or_, update, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -121,6 +121,7 @@ def _visible_filter(db: Session, user_id: str):
 @router.get("/videos")
 def list_videos(arenaId: str | None = None, courtId: str | None = None, date: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
                 fromHour: int | None = Query(None, ge=0, le=23), toHour: int | None = Query(None, ge=0, le=23),
+                fromMinute: int | None = Query(None, ge=0, le=1439), toMinute: int | None = Query(None, ge=1, le=1440),
                 q: str | None = Query(None, max_length=40), cursor: str | None = None,
                 limit: int = Query(20, ge=1, le=50), a: Auth = Depends(user_auth), db: Session = Depends(get_db)):
     qs = db.query(Video, Court).join(Court, Court.id == Video.court_id).filter(_visible_filter(db, a.user.id))
@@ -139,10 +140,36 @@ def list_videos(arenaId: str | None = None, courtId: str | None = None, date: st
             tzname = ar.timezone
         tz = ZoneInfo(tzname)
         start = datetime.fromisoformat(date).replace(tzinfo=tz)
-        h0, h1 = (fromHour or 0), (toHour if toHour is not None else 23)
-        lo = (start + timedelta(hours=h0)).astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
-        hi = (start + timedelta(hours=h1 + 1)).astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
+        if fromMinute is not None or toMinute is not None:
+            if fromMinute is None or toMinute is None or fromMinute >= toMinute or not arenaId:
+                raise HTTPException(422, "Informe arena, data e intervalo de minutos válido")
+            # Intervalo em minutos so pode ser solicitado para uma quadra
+            # explicitamente autorizada no cadastro desta mesma arena.
+            if not courtId:
+                raise HTTPException(422, "Selecione uma quadra para buscar horários quebrados")
+            selected_court = db.get(Court, courtId)
+            if not selected_court or selected_court.arena_id != arenaId or selected_court.status == "inactive":
+                raise HTTPException(422, "Quadra não pertence à arena selecionada")
+            opt = db.execute(text("SELECT search_step_minutes, court_search_json FROM arena_open_hours WHERE arena_id=:id"),
+                             {"id": arenaId}).mappings().first()
+            if not opt:
+                raise HTTPException(422, "Expediente da arena não configurado")
+            try:
+                court_steps = json.loads(opt["court_search_json"] or "{}")
+                step = int(court_steps.get(courtId, opt["search_step_minutes"]))
+            except (TypeError, ValueError, AttributeError):
+                raise HTTPException(422, "Intervalo de busca da quadra inválido")
+            if step not in (15, 30) or (toMinute - fromMinute) > step:
+                raise HTTPException(422, "Busca fracionada não habilitada nesta quadra")
+            lo = (start + timedelta(minutes=fromMinute)).astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
+            hi = (start + timedelta(minutes=toMinute)).astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
+        else:
+            h0, h1 = (fromHour or 0), (toHour if toHour is not None else 23)
+            lo = (start + timedelta(hours=h0)).astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
+            hi = (start + timedelta(hours=h1 + 1)).astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
         qs = qs.filter(Video.captured_at >= lo, Video.captured_at < hi)
+    if not date and (fromMinute is not None or toMinute is not None):
+        raise HTTPException(422, "Informe a data para a busca fracionada")
     if cursor:
         try:
             ts, vid = cursor.split("|")

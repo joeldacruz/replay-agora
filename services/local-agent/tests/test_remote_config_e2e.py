@@ -535,3 +535,58 @@ def test_servers_disconnect_is_recorded_after_silence(client, world, H, rig):
     assert srv["state"] == "offline" and srv["events"][0]["kind"] == "disconnected"
     mon = client.get(f"{P}/monitoring", headers=rig.root).json()[0]
     assert mon["status"] == "desconectado" and all(c["camera"]["status"] == "desconectado" for c in mon["courts"])
+
+
+def test_replay_windows_preserve_external_buffers_journal_and_full_queue(rig, tmp_path):
+    import copy
+
+    setup_portal(rig)
+    full = publish(rig, allow_restart=True)
+    raw = copy.deepcopy(rig.raw)
+    raw["central"]["replay_window_only"] = True
+    raw["data_dir"] = str(tmp_path / "shadow")
+    raw["serial"] = [{"name": "journal", "mode": "log_tail", "journal_unit": "legacy.service"}]
+    for court in raw["courts"]:
+        court["camera"].update(mode="external_dir", external_glob=str(tmp_path / court["key"] / "*.ts"),
+                               external_time="mtime")
+    service = AgentService(parse(raw), http=rig.http,
+                           credentials={"token": rig.cred["token"], "signingKey": rig.cred["signingKey"]})
+    try:
+        service.link.tick()
+        assert revs(rig)[full["version"]]["status"] == "pendente"
+        versions = {}
+        for court, seconds in ((rig.c1, 20), (rig.c2, 25)):
+            settings = next(c["settings"] for c in rig.client.get(
+                f"{P}/arenas/{rig.arena}/courts", headers=rig.root).json() if c["id"] == court)
+            response = rig.client.put(f"{P}/courts/{court}/settings", headers=rig.root,
+                                      json={**settings, "expectedVersion": settings["version"],
+                                            "preS": seconds, "postS": 0, "bufferS": 120})
+            assert response.status_code == 200, response.text
+            versions[court] = response.json()["settings"]["version"]
+
+        path = f"{P}/servers/{rig.server['id']}/replay-window-revisions"
+        body = {"expectedVersion": full["version"], "settingsVersions": versions}
+        stale = {**body, "settingsVersions": {**versions, rig.c1: 1}}
+        assert rig.client.post(path, headers=rig.root, json=stale).status_code == 409
+        response = rig.client.post(path, headers=rig.root, json=body)
+        assert response.status_code == 201, response.text
+        version = response.json()["version"]
+        assert response.json()["scope"] == "replay_window"
+        assert revs(rig)[version]["status"] == "pendente"
+        original_indexes = dict(service.stack.indexes)
+        original_triggers = list(service.stack.triggers)
+
+        service.link.tick()
+        assert revs(rig)[version]["status"] == "aplicado"
+        assert revs(rig)[full["version"]]["status"] == "pendente"
+        assert service.stack.indexes == original_indexes
+        assert service.stack.triggers == original_triggers
+        assert service.stack.recorders == {}
+        assert [(court.clip.pre_s, court.clip.post_s) for court in service.cfg.courts] == [(20, 0), (25, 0)]
+        restored = service.remote.effective_at_boot(raw)
+        assert [court.clip.pre_s for court in restored.courts] == [20, 25]
+
+        config = rig.client.get(f"{P}/servers/{rig.server['id']}/config", headers=rig.root).json()
+        assert config["applied"] is None
+    finally:
+        service.stop()

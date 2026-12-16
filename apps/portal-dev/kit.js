@@ -91,7 +91,11 @@ export function sheet({ title, fields, onSubmit, submit = 'Salvar', danger = fal
   const dlg = el('dialog', { class: 'p-sheet' + (wide ? ' is-wide' : '') }); const err = el('p', { class: 'p-err', role: 'alert' });
   const close = () => { dlg.close(); dlg.remove(); };
   const f = el('form', { class: 'p-form', onsubmit: async (e) => {
-    e.preventDefault(); err.textContent = ''; const b = f.querySelector('[type=submit]'); if (b) b.disabled = true;
+    e.preventDefault();
+    const b = f.querySelector('[type=submit]');
+    if (b?.disabled) return;
+    err.textContent = '';
+    if (b) b.disabled = true;
     try { await onSubmit(new FormData(f), close); close(); } catch (x) { err.textContent = x.message; if (b) b.disabled = false; }
   } },
   el('div', { class: 'p-sheet-head' }, el('h2', {}, title), el('button', { type: 'button', class: 'p-icon-btn', 'aria-label': 'Fechar', onclick: close }, icon('close', { size: 20 }))),

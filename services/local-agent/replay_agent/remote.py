@@ -89,6 +89,31 @@ def serial_path(port_id: str) -> str | None:
     return f"/dev/serial/by-id/{port_id[6:]}" if port_id.startswith("by-id:") else f"/dev/{port_id[4:]}"
 
 
+def build_replay_window(base_raw: dict, snapshot: dict) -> AgentCfg:
+    """Aplica janelas do Portal mantendo a topologia e as fontes locais."""
+    raw = copy.deepcopy(base_raw)
+    courts = raw.get("courts", [])
+    windows = snapshot["courts"]
+    by_key = {court["key"]: court["replay"] for court in windows}
+    if (len(by_key) != len(windows) or set(by_key) != {court["key"] for court in courts}
+            or not courts or not raw.get("serial")
+            or any(serial.get("mode") != "log_tail" for serial in raw["serial"])):
+        raise ApplyError("As quadras ou o leitor de journal não correspondem ao perfil local.")
+    for court in courts:
+        if (court.get("camera", {}).get("mode") != "external_dir"
+                or court.get("clip", {}).get("renderer", "internal") != "internal"):
+            raise ApplyError("O perfil de duração exige buffer externo em todas as quadras.")
+        replay = by_key[court["key"]]
+        clip = court.setdefault("clip", {})
+        pre, post = replay["preS"], replay["postS"]
+        clip.update(pre_s=pre, post_s=post, min_pre_s=min(pre, clip.get("min_pre_s", 5)),
+                    min_post_s=min(post, clip.get("min_post_s", 2)))
+    try:
+        return parse(raw)
+    except ConfigError as exc:
+        raise ApplyError("Janela incompatível com o perfil local: " + "; ".join(exc.errors[:4])) from exc
+
+
 def build_effective(base_raw: dict, snap: dict, vault: CameraVault, devices: Devices | None = None, url_builder=None, strict: bool = True) -> tuple[AgentCfg, list[dict]]:
     """Mescla a configuração LOCAL (que continua valendo para o que o Portal não gerencia) com o snapshot remoto.
     Quadras/controladores presentes no snapshot passam a ser geridos remotamente; o restante permanece intacto."""
@@ -180,6 +205,11 @@ class RemoteManager:
         if not snap:
             return None
         try:
+            window_only = base_raw.get("central", {}).get("replay_window_only", False)
+            if window_only:
+                return build_replay_window(base_raw, snap) if snap.get("scope") == "replay_window" else None
+            if snap.get("scope") == "replay_window":
+                return None
             return build_effective(base_raw, snap, self.vault, self.devices, self.url_builder, strict=False)[0]
         except (ApplyError, VaultError) as e:
             log.error("configuração remota ativa não pôde ser reconstruída no boot: %s", e)
@@ -245,8 +275,13 @@ class RemoteManager:
     # ------------------------------------------------------------ aplicação
     def poll(self) -> dict | None:
         """Um ciclo: busca configuração pendente, aplica e confirma. Retorna o relatório ou None."""
-        rev = self.client.call("GET", "/remote/pending")
+        window_only = self.host.base_cfg.central.replay_window_only
+        path = "/remote/replay-window-pending" if window_only else "/remote/pending"
+        rev = self.client.call("GET", path)
         if not rev:
+            return None
+        if window_only != (rev.get("snapshot", {}).get("scope") == "replay_window"):
+            log.error("A central devolveu uma revisão incompatível com o perfil local.")
             return None
         v = rev["version"]
         self.client.call("POST", f"/remote/{v}/received", {})
@@ -265,11 +300,31 @@ class RemoteManager:
         with self.lock:
             prev_active = self.active_version
             items: list[dict] = []
+            window_only = self.host.base_cfg.central.replay_window_only
+            scoped = snap.get("scope") == "replay_window"
+            if window_only != scoped:
+                return {"status": "falha", "activeVersion": prev_active, "error": "Escopo incompatível com o perfil local."}
             if v == prev_active and self.state.get("snapshot") == snap:    # reentrega da mesma versão: idempotente
                 return {"status": "aplicado", "activeVersion": v, "items": [{"kind": "agent", "key": "", "ok": True, "message": "versão já estava ativa"}], "rolledBack": False}
             try:
                 if snap.get("schema") != SCHEMA:
                     raise ApplyError("versão de esquema de configuração incompatível com este agente")
+                if scoped:
+                    new_cfg = build_replay_window(self.host.base_raw(), snap)
+                    plan = self.host.stack.plan(new_cfg)
+                    if any(plan[field] for field in ("structural", "camera", "serial", "trigger", "resources")):
+                        raise ApplyError("A revisão de duração alteraria componentes locais.")
+                    items = self.host.activate(new_cfg)
+                    previous = self.state
+                    self.state = {"activeVersion": v, "snapshot": snap}
+                    try:
+                        self._save_state()
+                    except OSError:
+                        self.state = previous
+                        self.host.activate(build_replay_window(self.host.base_raw(), previous["snapshot"])
+                                           if previous.get("snapshot") else self.host.base_cfg)
+                        raise
+                    return {"status": "aplicado", "activeVersion": v, "items": items}
                 # 1) segredos -> cofre (por versão)
                 for cid, sec in (rev.get("secrets") or {}).items():
                     if not sec.get("ok") or sec.get("password") is None:
@@ -485,7 +540,7 @@ class RemoteManager:
         try:
             if hint.get("pendingVersion"):
                 self.poll()
-            if hint.get("tasks"):
+            if hint.get("tasks") and not self.host.base_cfg.central.replay_window_only:
                 self.run_tasks()
             self.send_inventory()
         except (CentralUnavailable, CentralRejected) as e:
