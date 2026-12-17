@@ -20,6 +20,12 @@ def err(status: int, code: str, message: str, **extra) -> HTTPException:
     return HTTPException(status, {"code": code, "message": message, **extra})
 
 
+def options_text(sep: str = ", ", last: str = " ou ") -> str:
+    """'10, 15, 20, 21 ou 30' — gerado da constante (nunca digitar a lista em mensagens)."""
+    o = [str(x) for x in REPLAY_DURATION_OPTIONS]
+    return sep.join(o[:-1]) + last + o[-1] if len(o) > 1 else o[0]
+
+
 def valid_seconds(v) -> bool:
     return type(v) is int and v in REPLAY_DURATION_OPTIONS
 
@@ -69,7 +75,7 @@ def describe(db: Session, court: Court, now=None) -> dict:
 
 def request_change(db: Session, court: Court, seconds, actor_id: str | None, expected_version: int | None = None) -> dict:
     if not valid_seconds(seconds):
-        raise err(422, "invalid_duration", "Duração inválida. Use 10, 15, 20 ou 30 segundos.", options=list(REPLAY_DURATION_OPTIONS))
+        raise err(422, "invalid_duration", f"Duração inválida. Use {options_text()} segundos.", options=list(REPLAY_DURATION_OPTIONS))
     srv = court_server(db, court)
     if not srv:
         raise err(409, "court_not_linked", "Esta quadra ainda não está vinculada a um servidor local ativo. Peça à equipe técnica (Portal).")

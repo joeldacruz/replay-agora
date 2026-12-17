@@ -203,7 +203,7 @@ def replay_duration_observed(body: ObservedIn, ag: ArenaAgent = Depends(bound), 
     """Leitura do motor (`--check`) informada pelo agente para RECONCILIAR o valor inicial/deriva.
 
     Só registra o que o motor tem; não cria pedido, não confirma, não muda estado/versão de pedido e nunca toca court_settings.
-    Quadra de outro servidor/arena ou valor fora de 10/15/20/30 é ignorado e listado em `ignored`."""
+    Quadra de outro servidor/arena ou valor fora das opções permitidas (REPLAY_DURATION_OPTIONS: 10/15/20/21/30) é ignorado e listado em `ignored`."""
     s = _server(db, ag)
     accepted, ignored = [], []
     for it in body.items:
@@ -212,7 +212,7 @@ def replay_duration_observed(body: ObservedIn, ag: ArenaAgent = Depends(bound), 
         if not court or not cur or cur.id != s.id:
             ignored.append({"courtKey": it.courtKey, "reason": "quadra não vinculada a este servidor"})
         elif not rdur.valid_seconds(it.observedS):
-            ignored.append({"courtKey": it.courtKey, "reason": "valor fora das opções 10/15/20/30"})
+            ignored.append({"courtKey": it.courtKey, "reason": "valor fora das opções " + rdur.options_text("/", "/")})
         else:
             rdur.record_observation(db, court, s, it.observedS)
             accepted.append(it.courtKey)

@@ -668,7 +668,8 @@ class IntegrationSetting(Base):
     updated_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
-REPLAY_DURATION_OPTIONS = (10, 15, 20, 30)
+# Duração do replay do MOTOR LEGADO por quadra (replay.py). NÃO é a janela pré/pós do AgentService (court_settings.pre_s/post_s).
+REPLAY_DURATION_OPTIONS = (10, 15, 20, 21, 30)
 
 REPLAY_DURATION_DEFAULT = 15
 
