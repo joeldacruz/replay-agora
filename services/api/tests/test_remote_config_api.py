@@ -180,7 +180,7 @@ def test_import_vibe_beach_frames_png_and_zip(client, world, H):
     ("vazio", _zip({})),
     ("symlink", _zip({"ok.png": HPNG}, symlink="link.png")),
     ("zip corrompido", b"PK\x03\x04" + b"\x00" * 40),
-])
+], ids=["traversal", "absoluto", "windows", "nao-png-no-zip", "png-falso", "vazio", "symlink", "zip-corrompido"])   # ids curtos: o padrão embutia ~400 KB em PYTEST_CURRENT_TEST (E2BIG)
 def test_zip_upload_rejects_dangerous_content(client, world, H, label, data):
     r = client.post(f"{P}/frames", headers=H("root"), data={"arenaId": world.A.id, "name": "x"}, files={"file": ("p.zip", data, "application/zip")})
     assert r.status_code == 422, (label, r.status_code, r.text)

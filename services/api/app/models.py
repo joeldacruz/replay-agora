@@ -1,7 +1,7 @@
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import (
-    BigInteger, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint,
+    BigInteger, Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -698,3 +698,179 @@ class CourtReplayDuration(Base):
     observed_s: Mapped[int | None] = mapped_column(Integer, nullable=True)  # última leitura do motor (reconciliação/deriva)
     observed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
+
+
+# ====================================================================================================================
+# Publicidade/patrocinadores por camada sobre a moldura (migração 0017). Tabelas `ad_*`: INDEPENDENTES das tabelas legadas
+# `sponsors`/`sponsor_campaigns` (motor de overlay da Gestão da Arena), que permanecem intactas.
+# ====================================================================================================================
+AD_SLOTS = (1, 2, 3, 4)
+
+
+class AdArenaState(Base):
+    """Trava de escrita + revisão de publicidade por arena (serializa criação/edição de campanhas e mapas)."""
+    __tablename__ = "ad_arena_state"
+    arena_id: Mapped[str] = mapped_column(ForeignKey("arenas.id", ondelete="CASCADE"), primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class AdSponsor(Base):
+    __tablename__ = "ad_sponsors"
+    id: Mapped[str] = _id()
+    arena_id: Mapped[str] = mapped_column(ForeignKey("arenas.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    status: Mapped[str] = mapped_column(String(12), default="active")            # active|inactive
+    notes: Mapped[str] = mapped_column(String(500), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    created_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class AdSponsorAsset(Base):
+    """Logomarca. O ORIGINAL enviado é preservado (storage_key/sha256); a versão normalizada (PNG RGBA sem metadados) é a usada na composição."""
+    __tablename__ = "ad_sponsor_assets"
+    __table_args__ = (UniqueConstraint("sponsor_id", "version"),)
+    id: Mapped[str] = _id()
+    sponsor_id: Mapped[str] = mapped_column(ForeignKey("ad_sponsors.id", ondelete="CASCADE"), index=True)
+    arena_id: Mapped[str] = mapped_column(String(32), index=True)
+    storage_key: Mapped[str] = mapped_column(String(300))        # original
+    sha256: Mapped[str] = mapped_column(String(64))
+    mime_type: Mapped[str] = mapped_column(String(20))
+    bytes: Mapped[int] = mapped_column(Integer)
+    width: Mapped[int] = mapped_column(Integer)
+    height: Mapped[int] = mapped_column(Integer)
+    norm_storage_key: Mapped[str] = mapped_column(String(300))   # PNG normalizado
+    norm_sha256: Mapped[str] = mapped_column(String(64))
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    created_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
+
+class AdCampaign(Base):
+    __tablename__ = "ad_campaigns"
+    __table_args__ = (Index("ix_ad_campaign_arena_slot", "arena_id", "slot_number"),)
+    id: Mapped[str] = _id()
+    arena_id: Mapped[str] = mapped_column(ForeignKey("arenas.id", ondelete="CASCADE"), index=True)
+    sponsor_id: Mapped[str] = mapped_column(ForeignKey("ad_sponsors.id", ondelete="CASCADE"), index=True)
+    sponsor_asset_id: Mapped[str] = mapped_column(ForeignKey("ad_sponsor_assets.id", ondelete="RESTRICT"))
+    slot_number: Mapped[int] = mapped_column(Integer)                           # 1..4
+    start_date: Mapped[date] = mapped_column(Date)                              # inclusiva, America/Sao_Paulo
+    end_date: Mapped[date | None] = mapped_column(Date, nullable=True)          # inclusiva; None = sem prazo
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)                # False = suspensa
+    draft: Mapped[bool] = mapped_column(Boolean, default=False)                 # rascunho: nunca entra em composição
+    placement_json: Mapped[str] = mapped_column(Text, default="{}")             # escala/deslocamento/recorte/fundo (ver ad_compose.py)
+    revision: Mapped[int] = mapped_column(Integer, default=1)                   # concorrência otimista
+    notes: Mapped[str] = mapped_column(String(500), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    created_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
+
+class AdCampaignCourt(Base):
+    __tablename__ = "ad_campaign_courts"
+    campaign_id: Mapped[str] = mapped_column(ForeignKey("ad_campaigns.id", ondelete="CASCADE"), primary_key=True)
+    court_id: Mapped[str] = mapped_column(ForeignKey("courts.id", ondelete="CASCADE"), primary_key=True, index=True)
+
+
+class FrameAdSlot(Base):
+    """Mapa dos espaços publicitários de UMA versão de moldura (coordenadas em px da própria imagem da versão: resolução de referência = width×height)."""
+    __tablename__ = "frame_ad_slots"
+    __table_args__ = (UniqueConstraint("frame_version_id", "slot_number"),)
+    id: Mapped[str] = _id()
+    frame_version_id: Mapped[str] = mapped_column(ForeignKey("frame_versions.id", ondelete="CASCADE"), index=True)
+    slot_number: Mapped[int] = mapped_column(Integer)
+    geometry_json: Mapped[str] = mapped_column(Text)     # {x,y,w,h,padding,radius}
+    appearance_json: Mapped[str] = mapped_column(Text)   # {fill}
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class AdSlotTemplate(Base):
+    """Conjunto reutilizável de posições (por arena) para aplicar a outras molduras com o mesmo layout."""
+    __tablename__ = "ad_slot_templates"
+    __table_args__ = (UniqueConstraint("arena_id", "name"),)
+    id: Mapped[str] = _id()
+    arena_id: Mapped[str] = mapped_column(ForeignKey("arenas.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    ref_width: Mapped[int] = mapped_column(Integer)
+    ref_height: Mapped[int] = mapped_column(Integer)
+    slots_json: Mapped[str] = mapped_column(Text)        # lista de {slot,geometry,appearance}
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    created_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
+
+class AdDerivedFrame(Base):
+    """Moldura DERIVADA (base + campanhas vigentes), armazenada por conteúdo. NÃO é uma versão manual de moldura; o `id` é próprio."""
+    __tablename__ = "ad_derived_frames"
+    id: Mapped[str] = _id()
+    arena_id: Mapped[str] = mapped_column(String(32), index=True)
+    frame_version_id: Mapped[str] = mapped_column(String(32), index=True)
+    cache_key: Mapped[str] = mapped_column(String(64), unique=True)
+    storage_key: Mapped[str] = mapped_column(String(300))
+    sha256: Mapped[str] = mapped_column(String(64))
+    bytes: Mapped[int] = mapped_column(Integer)
+    width: Mapped[int] = mapped_column(Integer)
+    height: Mapped[int] = mapped_column(Integer)
+    compositor_version: Mapped[int] = mapped_column(Integer)
+    inputs_json: Mapped[str] = mapped_column(Text, default="{}")        # o que entrou (auditoria/diagnóstico), sem segredos
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class AdCourtSync(Base):
+    """Estado de sincronização da personalização (moldura efetiva + publicidades) por quadra, baseado em RECIBO REAL do agente.
+
+    `expected_*` = o que a central entregaria hoje; `receipt_*` = o que o agente declarou ter aplicado (revisão + SHA-256). Só há
+    'sincronizado' quando o recibo coincide com o esperado; HTTP 200 da API nunca basta."""
+    __tablename__ = "ad_court_sync"
+    court_id: Mapped[str] = mapped_column(ForeignKey("courts.id", ondelete="CASCADE"), primary_key=True)
+    arena_id: Mapped[str] = mapped_column(String(32), index=True)
+    last_fetch_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)       # último GET do manifesto pelo agente
+    sync_requested_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)   # pedido manual de nova sincronização
+    receipt_revision: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    receipt_frame_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    receipt_version_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    receipt_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    receipt_agent_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    receipt_error: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    receipt_ok: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class ArenaOpenHours(Base):
+    """Expediente semanal da arena. Existia em produção SEM migração (criada à mão); agora é gerida pelo Alembic (0018, idempotente).
+    Acesso por SQL com parâmetros nomeados em routers/arena_hours.py; datas gravadas como texto ISO (compatível com as instalações atuais)."""
+    __tablename__ = "arena_open_hours"
+    arena_id: Mapped[str] = mapped_column(ForeignKey("arenas.id", ondelete="CASCADE"), primary_key=True)
+    schedule_json: Mapped[str] = mapped_column(Text)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    search_step_minutes: Mapped[int] = mapped_column(Integer, default=60)
+    court_search_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    updated_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+
+
+TRIGGER_INTERVAL_DEFAULT = 5            # s — valor inicial da Arena Vibe Beach (o leitor atual já aplica 5 s)
+TRIGGER_INTERVAL_MAX = 30
+
+
+class CourtTriggerInterval(Base):
+    """Intervalo mínimo entre acionamentos da botoeira de UMA quadra (0 = bloqueio desativado, 1–30 s) e a sincronização com o leitor.
+
+    Não altera a duração do replay. `applied_*` só vem de resposta do agente (valor LIDO de volta do arquivo de configuração do leitor).
+    state: observed (só leitura) | pending | delivered | applied | failed. Sem linha = 'unverified' (o padrão de 5 s é só informativo)."""
+    __tablename__ = "court_trigger_intervals"
+    court_id: Mapped[str] = mapped_column(ForeignKey("courts.id", ondelete="CASCADE"), primary_key=True)
+    arena_id: Mapped[str] = mapped_column(String(32), index=True)
+    server_id: Mapped[str] = mapped_column(ForeignKey("local_servers.id", ondelete="CASCADE"), index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    requested_s: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    state: Mapped[str] = mapped_column(String(10), default="pending")
+    requested_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    requested_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    applied_s: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    applied_version: Mapped[int] = mapped_column(Integer, default=0)
+    applied_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    error: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    observed_s: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    observed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

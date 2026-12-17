@@ -62,6 +62,8 @@ def _agent_court(db: Session, ag, court_key: str) -> Court:
 
 def _read(court: Court):
     path = BASE / COURT_FILES[court.local_court_key]
+    if BASE.is_symlink():        # o PUT já recusa pasta-link; a leitura agora também (não segue link para fora da pasta protegida)
+        raise HTTPException(503, 'pasta de agendas insegura')
     if path.is_symlink():
         raise HTTPException(503, 'arquivo de agenda inválido')
     if not path.exists():
@@ -100,7 +102,7 @@ def _frame(db, court, fid):
     return f, v, layout, window
 
 
-def _manifest(db, court, schedule, revision):
+def _manifest(db, court, schedule, revision, ads=False):
     ids = ({schedule['defaultFrameId']} if schedule['defaultFrameId'] else set())
     ids.update(slot['frameId'] for slot in schedule['slots'])
     frames = {}
@@ -110,9 +112,13 @@ def _manifest(db, court, schedule, revision):
                        'version': v.version, 'sha256': v.sha256, 'bytes': v.bytes,
                        'width': v.width, 'height': v.height, 'out': '1080x1920',
                        'layout': layout, 'window': window}
-    return {'schema': 1, 'courtKey': court.local_court_key,
-            'arenaId': court.arena_id, 'timezone': TZ,
-            'revision': revision, **schedule, 'frames': frames}
+    manifest = {'schema': 1, 'courtKey': court.local_court_key,
+                'arenaId': court.arena_id, 'timezone': TZ,
+                'revision': revision, **schedule, 'frames': frames}
+    if ads:   # publicidade por camada (campo opcional; agentes antigos ignoram e usam a moldura-base)
+        from .. import ad_service
+        ad_service.attach_ads(db, court, manifest)
+    return manifest
 
 
 @portal_router.get('/courts/{court_id}/vibe-schedule')
@@ -174,7 +180,13 @@ def portal_put(court_id: str, body: SaveIn, a: Auth = Depends(platform_auth), db
 def agent_get(court_key: str, ag=Depends(bound), db: Session = Depends(get_db)):
     c = _agent_court(db, ag, court_key)
     data, rev = _read(c)
-    return _manifest(db, c, data, rev)
+    manifest = _manifest(db, c, data, rev, ads=True)
+    from .. import ad_service
+    row = ad_service.sync_row(db, c)
+    row.last_fetch_at = utcnow()                                 # prova de que o agente buscou (NÃO é confirmação de aplicação)
+    manifest["syncRequestedAt"] = row.sync_requested_at.isoformat() + "Z" if row.sync_requested_at else None   # pedido manual: o agente reenvia o recibo
+    db.commit()
+    return manifest
 
 
 @agent_router.get('/vibe-schedule/assets/{version_id}')
@@ -187,11 +199,23 @@ def agent_asset(version_id: str, ag=Depends(bound), db: Session = Depends(get_db
                       Court.local_court_key.in_(list(COURT_FILES)),
                       Court.status == 'active',
                       CourtSetting.server_id == server.id).all())
-    allowed = set()
+    allowed, derived_ok = set(), set()
+    from .. import ad_service
     for court in courts:
         data, rev = _read(court)
-        manifest = _manifest(db, court, data, rev)
+        manifest = _manifest(db, court, data, rev, ads=True)
         allowed.update(p['versionId'] for p in manifest['frames'].values())
+        derived_ok |= ad_service.derived_ids_for_court(manifest)
+    if version_id in derived_ok:
+        from ..models import AdDerivedFrame
+        d = db.get(AdDerivedFrame, version_id)
+        if not d or d.arena_id != server.arena_id:
+            raise HTTPException(404, 'arte não encontrada')
+        raw = storage.path_for(d.storage_key).read_bytes()
+        if len(raw) != d.bytes or hashlib.sha256(raw).hexdigest() != d.sha256:
+            raise HTTPException(409, 'integridade da arte comprometida')
+        return Response(raw, media_type='image/png', headers={
+            'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'})
     if version_id not in allowed:
         raise HTTPException(404, 'arte não pertence às agendas deste agente')
     v = db.get(FrameVersion, version_id)

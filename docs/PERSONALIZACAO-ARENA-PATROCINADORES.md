@@ -1,0 +1,51 @@
+# Personalização da Arena e módulo de Patrocinadores
+
+> Branch `feat/sponsor-management`, criada a partir de `origin/checkpoint/codigo-servidor-20261215` (`2936e39`). **Nada foi implantado, migrado em stage/produção ou publicado.** Migração `0017` aditiva.
+
+## 1. Auditoria (o que foi encontrado)
+| # | Achado | Consequência |
+|---|---|---|
+| 1 | **Não há como confirmar o commit implantado** (sem acesso ao `cmtb-srv01`). O snapshot `checkpoint/codigo-servidor-20261215` é o que mais se aproxima do código central (traz `vibe_schedule*.py`, `vibe_trial.py`, `arena_hours.py`, migrações até `0016`). A linhagem do agente (`legacy_engine_mp4.py`, `build_final`, `frame_from_receipt`, `duration_sync`) está em `feat/replay-duracao-por-quadra-20261129`/`checkpoint/atualizacoes-operacionais-20261215` e **não** no snapshot central. | Base = snapshot central. Divergência entre as duas linhagens permanece; **mesclar só com decisão humana** (não foi feito merge/rebase). |
+| 2 | **O consumidor do manifesto `/remote/vibe-schedule` na arena não está no repositório** (vive no servidor `replayagora-srv01`). | O contrato novo é **aditivo** e o agente atual o ignora; o consumo real (escolha de variante + recibo) exige integrar no código da arena (módulo de referência pronto: `replay_agent/sponsor_variants.py`). |
+| 3 | `vibe_schedule.py` grava agendas em **arquivos JSON** (`BASE` fixo em `/srv/projetos/replay-agora-novo-stage/var/vibe-schedule`), só `QUADRA_01/02`, **sem nenhum teste** no repositório. | Evoluí essa infraestrutura (não criei outra). Testes novos cobrem o caminho (BASE trocado por pasta temporária). |
+| 4 | Já existem tabelas **`sponsors`/`sponsor_campaigns`** (motor de overlay da Gestão da Arena). | O módulo novo usa o prefixo **`ad_*`** (e `frame_ad_slots`); as tabelas legadas ficam intactas. |
+| 5 | `arena_hours.py` e `user.py` usam `text()` (SQL com **parâmetros nomeados**, sem concatenação) e a tabela **`arena_open_hours` não tem modelo nem migração** no repositório (criada fora do Alembic). | Sem injeção (valores por bind), mas instalação limpa não teria a tabela. Registrar/criar migração é pendência separada. A guarda de SQL do projeto agora aceita `text()` **somente com literal** + parâmetros. |
+| 6 | Molduras de teste do repositório são 553×940 e 1118×904; a agenda exige PNG vertical **1080×1920**. | Testes usam molduras sintéticas 1080×1920. |
+| 7 | A primeira mensagem de requisitos chegou **truncada** no §15 (testes) e sem as seções seguintes. | Implementado o que foi recebido; confirmar o restante. |
+
+## 2. Arquitetura
+```
+Moldura-base (imutável) + campanhas vigentes (ad_campaigns) + mapa de espaços (frame_ad_slots) ──► compositor determinístico (ad_compose.py)
+      └► moldura DERIVADA (ad_derived_frames, id próprio, cache por conteúdo) ──► manifesto aditivo `frames[id].ads` ──► agente (variante por data local)
+```
+* **Compositor** (`ad_compose.py`): PIL; só altera pixels dentro dos espaços **ocupados**; logo ajustada **proporcionalmente** (contain × escala 0,2–1,0, deslocamento limitado ao espaço), sem recolorir nem deformar; recorte de margens é só cálculo de caixa (reversível, ignora recorte > 90 %). **Verifica** antes de devolver: dimensões idênticas, nada mudou fora dos espaços e a **janela do vídeo mantém a transparência exata**. Saída determinística, sem metadados. Espaço sem mapa **não** é desenhado em coordenada arbitrária: vira "incompatível" (aparece no painel).
+* **Cache por conteúdo**: chave = SHA-256 da base + quadra + (espaço, geometria, aparência, id/revisão da campanha, SHA da logo, ajuste) + versão do compositor + versão do Pillow. Mudou qualquer dependência ⇒ nova imagem; arquivo ausente/adulterado ⇒ recompõe; base adulterada ⇒ **409 `integrity`**. A imagem derivada **não** cria versão manual de moldura e **nunca** reutiliza id/SHA da base.
+* **Vigência** (`ad_rules.py`, America/Sao_Paulo): início e fim inclusivos; futuras = agendadas; vencidas somem sem reinício nem nova moldura; suspensa/rascunho nunca compõe; sem campanha ⇒ conteúdo original do espaço ("ANUNCIE AQUI"). **Sem sobreposição** na mesma arena+espaço+quadra+período (verificado sob trava de escrita da arena; retomar uma suspensa reconfere).
+* **Mapa de espaços** por **versão** de moldura (coordenadas na resolução da própria imagem); validação: dentro da imagem, ≥ 32 px, **fora da janela do vídeo**, sem sobreposição entre espaços; reaproveitamento "moldura anterior"/**modelo da arena** com **escala proporcional** (±2 % de proporção; senão pede ajuste). Remover espaço em uso por campanha ativa/agendada é recusado.
+* **Agenda (moldura)** reaproveita o modelo existente. `personalization_rules.plan_apply` (puro) implementa **Aplicar agora / Agendar período / Definir como padrão** com escolha **explícita** quando há programação vigente: *temporária* (nova moldura até o fim do período vigente; o vigente é encurtado) ou *substituir* (nova vira padrão e o período vigente é cancelado; períodos futuros mantidos). Nada muda sem a escolha; sempre uma moldura efetiva por quadra/instante.
+* **Salvamento único**: `POST /arenas/{id}/personalization/apply` — `dryRun=true` devolve resumo e revisões; `dryRun=false` confirma **tudo ou nada** (trava `.lock`, revisões conferidas, restauração dos arquivos se qualquer etapa falhar; auditoria só após sucesso). 409 → mensagem clara + dados recarregados; falha → nunca anuncia sucesso.
+* **Sincronização por recibo real**: `POST /api/agent/v1/remote/vibe-schedule/{court}/receipt` `{revision, versionId, sha256, ok, error?}`. A central compara com o que entregaria hoje; só então mostra **Sincronizado na arena**. Estados: Rascunho · Agendado · Publicado no servidor central · Aguardando sincronização · Sincronizado · Falha · Vencido. Há "Solicitar sincronização" (autenticado; **não** confirma nada). **Nenhum motor é reiniciado.**
+* **Expiração local sem a central**: cada moldura traz `ads.validUntil` (hoje+14 dias) e variantes por faixa de datas; o agente escolhe pela data local e, passado `validUntil` ou sem variante, **volta à moldura-base**.
+* **Vídeo de teste privado**: MP4 1080×1920 H.264+AAC gerado com **a mesma composição/filtros** sobre fonte sintética autorizada (lavfi); armazenamento privado, expira em 24 h, **sem evento de replay, sem fila de upload, sem endpoint de publicação**, sem tocar em buffers/botoeiras/motores. **Pendência**: o teste com **segmentos reais do buffer via `build_final`** roda na arena (linhagem do agente) e não foi feito aqui.
+
+## 3. Segurança
+Autenticação `platform_auth` (global_admin + MFA) em todas as rotas; auditoria de toda escrita; limites de requisições (escritas 120/min, uploads/prévias 30/min, testes de vídeo 20/min); isolamento por arena (patrocinador, logo, quadra, moldura, modelo e vídeo nunca cruzam arenas → 404). Upload: conteúdo real (PNG/JPEG/WEBP), ≤ 5 MB, 16–4096 px, ≤ 8,3 MP, **rejeita** SVG/GIF/animados/HTML/PDF/executáveis/truncados/decompression bomb/cabeçalho trocado; nomes de arquivo **gerados pelo servidor**; original preservado byte a byte + PNG normalizado sem metadados; downloads autenticados e `no-store`. Pydantic `extra=forbid` e tipos estritos (sem `"1"`/`true` como inteiro). Nenhuma entrada vai para SQL textual ou shell (FFmpeg só com inteiros validados). Testes: `test_sql_injection.py` (guarda estática com 80+ contornos) e `test_sponsors_sql_injection.py`.
+
+## 4. Interface (Portal DEV)
+Menu **Operação → Personalização da Arena**, três abas: **Visão geral** (prévia da composição final por quadra, 4 espaços, próximas trocas, status de sincronização, vídeo de teste privado, solicitar sincronização), **Molduras** (galeria com miniaturas; Aplicar · Agendar · Editar · Espaços · Duplicar · Histórico · Arquivar; importar com mapeamento visual dos 4 espaços, "usar posições da moldura anterior" e modelos) e **Patrocinadores** (4 espaços; clicar abre o cadastro; modal único com prévia e resumo; opções avançadas recolhidas; renovar/suspender/trocar logo sem criar outra moldura). IDs, revisões e SHA ficam em "Detalhes técnicos". Layout/identidade do portal preservados (`apps/portal-dev/personalizacao.js`, classes `.pz-*`; o editor/calendário antigo segue em `#/molduras`).
+
+## 5. Migração e rollback
+`0017` cria `ad_arena_state, ad_sponsors, ad_sponsor_assets, ad_campaigns, ad_campaign_courts, frame_ad_slots, ad_slot_templates, ad_derived_frames, ad_court_sync` (nenhuma tabela existente é alterada). Rollback: `alembic downgrade 0016` (remove só as tabelas novas; arquivos em `adlogos/`, `adframes/`, `adtests/` ficam no storage e podem ser apagados). A agenda continua nos mesmos arquivos JSON; sem agentes novos, **nada muda** para a arena (campo `ads` é ignorado). Nenhuma moldura existente é alterada.
+
+## 6. Pendências / dependências humanas
+1. Confirmar, com acesso aos servidores, o **commit realmente implantado** e as diferenças locais (ver §1.1) e decidir a estratégia de mesclagem das duas linhagens.
+2. Integrar `sponsor_variants` no consumidor do manifesto na arena (escolha por data local + recibo) e homologar a **sincronização real**; sem isso o painel mostrará "Publicado/Aguardando".
+3. **Migração da Arena Vibe Beach**: o mapeamento dos 4 espaços das molduras Natal/Ano Novo/padrão e o cadastro da **Aura Odontologia** exigem os **arquivos reais** (versão 2 `f501…1c07` e logo original) — não presumi coordenadas nem prazo. A tela permite fazer isso visualmente após o deploy em homologação; **a versão 3 (com Aura no PNG) não foi tocada**.
+4. Vídeo de teste com **segmentos reais** (`build_final`) na arena.
+5. Migração/registro de `arena_open_hours` (§1.5) e testes para `vibe_schedule` já existente (arquivos de agenda).
+6. Receber o restante dos requisitos (mensagem truncada no §15).
+
+## 7. Continuação (agente, botoeiras, teste com captura real)
+Ver `ENTREGA-AGENTE-BOTOEIRA-TESTE-REAL.md` (consumidor `sponsor_frame_sync` + CLI `arena_sync`, intervalo entre acionamentos, vídeo de teste privado com segmentos reais,
+testes, implantação/rollback, riscos), `PRESERVACAO-AMBIENTE-ATUAL.md` (o que não pode ser sobrescrito) e `scripts/auditoria/auditar.sh` (auditoria somente leitura dos servidores).
+Migrações novas: 0017 (publicidade por camada), 0018 (`arena_open_hours`, idempotente), 0019 (`court_trigger_intervals`) — todas aditivas.

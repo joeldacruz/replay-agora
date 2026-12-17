@@ -1,6 +1,7 @@
 // Servidores Locais, Quadras, Câmeras, Botoeiras e Controladores, Replay e Captura, Serviços e Monitoramento.
 // Toda configuração é feita por formulários; nada de JSON/arquivo/comando. Mostra sempre arena (e servidor) em contexto.
 import { el, icon, fmt, pill, badge, toast, sheet, confirmSheet, fld, input, select, check, empty, section, kv, table } from './kit.js';
+import { intervaloSection } from './intervalo-botoeira.js?v=trigger-interval';
 
 const P = '/api/platform';
 const ctxBar = (ctx, extra = '') => el('div', { class: 'p-ctxbar' }, el('span', {}, 'Arena: ', el('b', {}, ctx.arena()?.name || '—')), extra);
@@ -280,7 +281,7 @@ export async function botoeiras(ctx) {
         el('div', { class: 'p-row' }, el('button', { class: 'p-btn p-btn--outline p-btn--sm', type: 'button', disabled: c.inputs.length >= c.inputsCapacity, onclick: () => inputForm(c, null) }, icon('plus', { size: 14 }), 'Associar entrada'), el('button', { class: 'p-btn p-btn--outline p-btn--sm', type: 'button', onclick: runTest(c, 'comm') }, 'Testar comunicação'),
           el('button', { class: 'p-btn p-btn--outline p-btn--sm', type: 'button', onclick: runTest(c, 'monitor', 10) }, 'Monitorar eventos (10 s)'), el('button', { class: 'p-btn p-btn--outline p-btn--sm', type: 'button', onclick: () => edit(c) }, icon('edit', { size: 14 }), 'Editar'),
           el('button', { class: 'p-btn p-btn--ghost p-btn--sm', type: 'button', onclick: ctx.guard(async () => { if (await confirmSheet(`Excluir o controlador "${c.name}"?`, 'Excluir')) { await ctx.api.del(`${P}/controllers/${c.id}`); ctx.go(); } }) }, icon('trash', { size: 14 }))))) : empty('Nenhum controlador neste servidor.', el('button', { class: 'p-btn p-btn--primary', type: 'button', onclick: add }, 'Cadastrar controlador')),
-      mine.length ? section('Validar acionamento sem publicar vídeo', el('p', { class: 'p-muted' }, 'Simula o acionamento no servidor (captura, buffer e cooldown) sem gerar nem publicar replay.'), el('div', { class: 'p-row' }, mine.map((m) => el('button', { class: 'p-btn p-btn--outline p-btn--sm', type: 'button', onclick: dry(m) }, 'Testar ' + m.label)))) : '') });
+      mine.length ? section('Validar acionamento sem publicar vídeo', el('p', { class: 'p-muted' }, 'Simula o acionamento no servidor (captura, buffer e cooldown) sem gerar nem publicar replay.'), el('div', { class: 'p-row' }, mine.map((m) => el('button', { class: 'p-btn p-btn--outline p-btn--sm', type: 'button', onclick: dry(m) }, 'Testar ' + m.label)))) : '', await intervaloSection(ctx).catch(() => '')) });
   });
 }
 

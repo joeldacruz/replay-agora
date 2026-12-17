@@ -135,3 +135,38 @@ dialog.p-sheet::backdrop { background: rgba(2, 12, 38, .6); }
 .p-menu-list button.is-danger { color: var(--bad); }
 .p-pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .8rem; background: #f1f4fa; padding: 8px; border-radius: 8px; max-width: 520px; }
 @media (max-width: 720px) { .p-menu-list { position: fixed; left: 12px; right: 12px; bottom: 12px; min-width: 0; } }
+
+/* ---- Personalização da Arena (abas Visão geral · Molduras · Patrocinadores): só apresentação, mesmos tokens do portal ---- */
+.pz { display: grid; gap: 14px; min-width: 0; }
+.pz .p-tabs { flex-wrap: wrap; }
+.pz-court { display: grid; gap: 14px; grid-template-columns: minmax(120px, 160px) minmax(0, 1fr); align-items: start; }
+.pz-preview { width: 100%; aspect-ratio: 9 / 16; object-fit: contain; background: #0b1b3a; border-radius: 12px; border: 1px solid var(--line); }
+.pz-preview--empty { display: grid; place-items: center; color: #fff; font-size: .8rem; padding: 8px; text-align: center; }
+.pz-preview--slot { max-height: 420px; width: auto; max-width: 100%; margin-inline: auto; }
+.pz-slots, .pz-spots { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }
+.pz-slot, .pz-spot { border: 1.5px dashed var(--line); border-radius: 12px; background: #fff; padding: 8px 10px; display: grid; gap: 4px; text-align: left; min-width: 0; font: inherit; color: inherit; }
+.pz-slot.is-on, .pz-spot.is-on { border-style: solid; border-color: var(--ok); background: var(--ok-bg); }
+.pz-slot span, .pz-spot span, .pz-spot strong { overflow-wrap: anywhere; font-size: .86rem; }
+.pz-spot-main { display: grid; gap: 4px; border: 0; background: none; padding: 0; text-align: left; font: inherit; color: inherit; cursor: pointer; min-height: 120px; align-content: start; }
+.pz-mini { border: 0; background: #fff; border-radius: 8px; padding: 4px 8px; font-size: .78rem; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.pz-gallery { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); }
+.pz-frame { background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; display: grid; min-width: 0; }
+.pz-frame.is-archived { opacity: .7; }
+.pz-thumb { width: 100%; aspect-ratio: 9 / 12; object-fit: contain; background: #0b1b3a; }
+.pz-thumb--lg { max-width: 150px; border-radius: 12px; }
+.pz-frame-body { padding: 12px; display: grid; gap: 8px; min-width: 0; }
+.pz-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.pz-apply { display: grid; gap: 14px; grid-template-columns: auto minmax(0, 1fr); align-items: start; }
+.pz-sum { background: #f6f8fc; border-radius: 12px; padding: 10px 12px; display: grid; gap: 4px; }
+.pz-choice { align-items: flex-start; } .pz-choice small { display: block; color: var(--muted); }
+.pz-camp { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+.pz-tech > summary { cursor: pointer; font-weight: 700; color: var(--muted); } .pz-tech { font-size: .86rem; }
+.pz-video { width: min(100%, 260px); border-radius: 12px; background: #000; margin-inline: auto; display: block; }
+.pz-mapper { display: grid; gap: 14px; grid-template-columns: minmax(0, 300px) minmax(0, 1fr); align-items: start; }
+.pz-stage { position: relative; width: 100%; background: #0b1b3a; border-radius: 12px; overflow: hidden; user-select: none; touch-action: none; }
+.pz-stage-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; pointer-events: none; }
+.pz-window { position: absolute; border: 2px dashed rgba(255, 255, 255, .8); pointer-events: none; }
+.pz-box { position: absolute; border: 2px solid var(--coral); background: rgba(255, 107, 87, .22); cursor: move; border-radius: 6px; display: grid; place-items: center; color: #fff; font-weight: 800; font-size: .8rem; touch-action: none; }
+.pz-handle { position: absolute; right: -2px; bottom: -2px; width: 14px; height: 14px; background: var(--coral); border-radius: 4px; cursor: nwse-resize; }
+.pz-num { display: grid; grid-template-columns: 70px repeat(4, minmax(0, 1fr)); gap: 6px; align-items: end; } .pz-num .p-input { min-height: 34px; padding: 4px 6px; }
+@media (max-width: 760px) { .pz-court, .pz-apply, .pz-camp, .pz-mapper { grid-template-columns: minmax(0, 1fr); } .pz-court .pz-preview { max-width: 200px; margin-inline: auto; } .pz-thumb--lg { max-width: 110px; } .pz-num { grid-template-columns: 56px repeat(4, minmax(0, 1fr)); } }

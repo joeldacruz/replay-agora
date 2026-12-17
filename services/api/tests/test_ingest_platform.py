@@ -150,8 +150,16 @@ def test_platform_status_agents_and_no_private_media_access(client, world, H):
     assert s["arenas"]["active"] == 2 and s["videos"] == 6 and s["agents"]["total"] == 2
     assert all("token" not in a for a in client.get("/api/platform/agents", headers=r).json())
     # global_admin não reproduz mídia privada por padrão: sem rota e sem acesso via app do usuário/arena
-    paths = client.get("/api/openapi.json").json()["paths"]
-    assert not [p for p in paths if p.startswith("/api/platform") and ("video" in p or "play" in p or "download" in p)]
+    spec = client.get("/api/openapi.json").json()
+    paths = spec["paths"]
+    # Exceções EXPLÍCITAS e justificadas (cada uma é revisada; rota nova com esses termos continua falhando): "replay-window-revisions" é a
+    # janela de captura do servidor (JSON de configuração, 'play' vem de "re-play"), não serve mídia.
+    CONFIG_ONLY = {"/api/platform/servers/{server_id}/replay-window-revisions"}
+    assert not [p for p in paths if p.startswith("/api/platform") and ("video" in p or "play" in p or "download" in p) and p not in CONFIG_ONLY]
+    for p in CONFIG_ONLY:                                    # a exceção só vale enquanto a rota declarar APENAS respostas JSON
+        for method in paths.get(p, {}).values():
+            for resp in method.get("responses", {}).values():
+                assert set(resp.get("content", {"application/json": 1})) <= {"application/json"}, p
     assert client.get(f"/api/videos/{world.A.pub}", headers=r).status_code == 403
     assert client.get(f"/api/arena/{world.A.id}/videos/{world.A.pub}/play", headers=r).status_code == 403
 

@@ -3,8 +3,9 @@ import { createApi, createRouter, GOOGLE_ERR, googleEnabled, googleStart, google
 import { el, icon, brandLogo, toast, fld, input } from './kit.js';
 import { painel, planos, auditoria } from './views-core.js';
 import { arenas, arenaDetalhe, usuarios } from './views-usuarios.js?v=hours-by-court-20261129c';
-import { servidores, servidorDetalhe, quadras, cameras, botoeiras, replayCaptura, servicos, monitoramento } from './views-infra.js?v=replay-window';
+import { servidores, servidorDetalhe, quadras, cameras, botoeiras, replayCaptura, servicos, monitoramento } from './views-infra.js?v=replay-window-ti';
 import { molduras, molduraEditor } from './views-frames.js?v=agenda-compacta-20261128-211642';
+import { personalizacao } from './personalizacao.js?v=personalizacao-20261216';
 
 const root = document.getElementById('app');
 const api = createApi('ra_portal_token', () => { S.me = null; location.hash = '#/login'; });   // sessão curta e independente dos outros apps
@@ -15,7 +16,7 @@ const NAV = [
   ['Visão geral', [['/', 'dash', 'Painel Geral']]],
   ['Cadastros', [['/arenas', 'arena', 'Arenas'], ['/servidores', 'server', 'Servidores Locais'], ['/quadras', 'court', 'Quadras']]],
   ['Equipamentos', [['/cameras', 'camera', 'Câmeras'], ['/botoeiras', 'button', 'Botoeiras e Controladores']]],
-  ['Operação', [['/replay', 'replay', 'Replay e Captura'], ['/molduras', 'frame', 'Molduras e Identidade Visual'], ['/servicos', 'services', 'Serviços'], ['/monitoramento', 'monitor', 'Monitoramento']]],
+  ['Operação', [['/replay', 'replay', 'Replay e Captura'], ['/personalizacao', 'frame', 'Personalização da Arena'], ['/molduras', 'frame', 'Molduras e Identidade Visual'], ['/servicos', 'services', 'Serviços'], ['/monitoramento', 'monitor', 'Monitoramento']]],
   ['Administração', [['/usuarios', 'users', 'Usuários e Permissões'], ['/planos', 'plans', 'Planos e Cotas'], ['/auditoria', 'audit', 'Auditoria e Histórico']]],
 ];
 
@@ -129,7 +130,7 @@ document.body.classList.add('p-body');
 const router = createRouter(root, {
   '/': guarded(painel), '/login': login, '/arenas': guarded(arenas), '/arenas/:id': guarded(arenaDetalhe), '/arenas/:id/:tab': guarded(arenaDetalhe), '/auth/google': googleReturn, '/servidores': guarded(servidores), '/servidores/:id': guarded(servidorDetalhe),
   '/servidores/:id/:tab': guarded(servidorDetalhe), '/quadras': guarded(quadras), '/cameras': guarded(cameras), '/botoeiras': guarded(botoeiras),
-  '/replay': guarded(replayCaptura), '/molduras': guarded(molduras), '/molduras/:id': guarded(molduraEditor), '/servicos': guarded(servicos),
+  '/replay': guarded(replayCaptura), '/personalizacao': guarded(personalizacao), '/personalizacao/:tab': guarded(personalizacao), '/molduras': guarded(molduras), '/molduras/:id': guarded(molduraEditor), '/servicos': guarded(servicos),
   '/monitoramento': guarded(monitoramento), '/usuarios': guarded(usuarios), '/planos': guarded(planos), '/auditoria': guarded(auditoria),
 }, () => { location.hash = '#/'; });
 router.go();

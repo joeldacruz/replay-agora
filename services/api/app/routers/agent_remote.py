@@ -393,12 +393,17 @@ def asset(version_id: str, ag: ArenaAgent = Depends(bound), db: Session = Depend
 
 # ------------------------------------------------------------------ tarefas
 @router.get("/tasks/next")
-def next_task(ag: ArenaAgent = Depends(bound), db: Session = Depends(get_db)):
+def next_task(kinds: str | None = None, ag: ArenaAgent = Depends(bound), db: Session = Depends(get_db)):
+    """`kinds` (lista separada por vírgula) filtra o que o agente aceita. Sem o filtro, tarefas de teste com captura real (`ad_test_clip`)
+    NÃO são entregues: agentes antigos nunca recebem um tipo que não conhecem."""
     s = _server(db, ag)
+    wanted = [k for k in (kinds or "").split(",") if k and len(k) <= 24][:8]
     now = utcnow()
     for t in db.query(AgentTask).filter(AgentTask.server_id == s.id, AgentTask.status.in_(("pending", "delivered")), AgentTask.expires_at < now):
         t.status, t.finished_at, t.error = "expired", now, "o agente não respondeu a tempo"
-    t = db.query(AgentTask).filter_by(server_id=s.id, status="pending").order_by(AgentTask.created_at).first()
+    q = db.query(AgentTask).filter(AgentTask.server_id == s.id, AgentTask.status == "pending", AgentTask.expires_at >= now)
+    q = q.filter(AgentTask.kind.in_(wanted)) if wanted else q.filter(AgentTask.kind != "ad_test_clip")
+    t = q.order_by(AgentTask.created_at).first()
     if not t:
         db.commit()
         return Response(status_code=204)
