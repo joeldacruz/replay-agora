@@ -75,6 +75,36 @@ PY
   echo "  esperado: Frame ID caf1b6e3a26b42a6b7354be22e14321c · janela x=14 y=34 w=1046 h=1823 · contain/fundo preto · 4 espaços iguais · Aura Odontologia no espaço 1"
 }
 
+audit_camera_installer() {   # instalador de câmeras: NUNCA lê conteúdo de credenciais nem de unit com token; só existência, modo, SHA-256 e estado
+  sec "INSTALADOR DE CÂMERAS (preservar; somente leitura)"
+  for u in replay-camera-setup.service cloudflared-replayagora-arena-vibe.service; do
+    if systemctl list-unit-files --no-pager --no-legend 2>/dev/null | awk '{print $1}' | grep -qx "$u"; then
+      printf '%s  active=%s enabled=%s since=%s restarts=%s\n' "$u" "$(systemctl is-active "$u" 2>/dev/null)" "$(systemctl is-enabled "$u" 2>/dev/null)" \
+        "$(systemctl show -p ActiveEnterTimestamp --value "$u" 2>/dev/null)" "$(systemctl show -p NRestarts --value "$u" 2>/dev/null)"
+      f=$(systemctl show -p FragmentPath --value "$u" 2>/dev/null); [ -n "$f" ] && { mode "$f"; sha "$f"; }
+      d="/etc/systemd/system/$u.d"; [ -d "$d" ] && { ls -l "$d"; sha256sum "$d"/*.conf 2>/dev/null; }
+      echo "  (conteúdo da unit NÃO é impresso: pode conter token do túnel/credenciais)"
+    else
+      echo "$u: NÃO ENCONTRADO neste servidor"
+    fi
+  done
+  echo "-- porta local esperada 127.0.0.1:8765 (somente escuta; sem conectar)"
+  ss -ltnH 2>/dev/null | awk '$4 ~ /:8765$/ {print "  escutando em " $4}' | head -3 || true
+  ss -ltnH 2>/dev/null | grep -q ':8765' || echo "  nada escutando na 8765 neste servidor"
+  echo "-- exposição externa: o instalador deve escutar SÓ em 127.0.0.1 (linha acima não pode mostrar 0.0.0.0 ou *)"
+  echo "-- autenticação do instalador (resposta SEM credenciais deve ser 401/403/302 para login; nenhum dado é enviado)"
+  curl -sS -o /dev/null -m 10 -w '  https://cameras.replayagora.com.br -> HTTP %{http_code}\n' https://cameras.replayagora.com.br/ 2>&1 | head -2
+  curl -sS -o /dev/null -m 5 -w '  http://127.0.0.1:8765/ -> HTTP %{http_code}\n' http://127.0.0.1:8765/ 2>&1 | head -2
+  echo "-- arquivos de credenciais/htpasswd do instalador (apenas existência e modo; esperado 600/640, nunca 644/777)"
+  for f in /etc/replayagora/camera-setup* /etc/replay-camera-setup* /srv/replayagora/camera-setup/*.env /srv/replayagora/camera-setup/*htpasswd* /srv/replayagora/camera-setup/*credenc* /etc/cloudflared/*.json; do
+    [ -e "$f" ] && mode "$f"
+  done 2>/dev/null
+  echo "-- diretório do instalador (SHA-256 de .py/.sh/.html; sem arquivos de credencial)"
+  for d in /srv/replayagora/camera-setup /opt/replay-camera-setup /srv/replayagora/instalador-cameras; do
+    [ -d "$d" ] && { mode "$d"; find "$d" -maxdepth 2 -type f \( -name '*.py' -o -name '*.sh' -o -name '*.html' -o -name '*.js' \) -print0 | sort -z | xargs -0 -r sha256sum | head -80; }
+  done
+}
+
 if [ "$ROLE" = central ]; then
   APP=/srv/projetos/replay-agora-novo-stage
   audit_repo "$APP"
@@ -92,6 +122,7 @@ if [ "$ROLE" = central ]; then
     echo "sqlite3 ausente ou banco não localizado; informe o caminho do banco (não será alterado)."
   fi
   audit_frames_and_schedule "$APP/var"
+  audit_camera_installer
   sec "PRESENÇA DE ARQUIVOS SENSÍVEIS (apenas existência/modo)"
   for f in "$APP"/.env "$APP"/var/*.key "$APP"/var/secrets*; do [ -e "$f" ] && mode "$f"; done
   audit_units
@@ -124,6 +155,7 @@ if [ "$ROLE" = arena ]; then
     b=$(ls -d /srv/replayagora/$q/buffer /srv/replayagora/$q/app/buffer 2>/dev/null | head -1)
     [ -n "${b:-}" ] && { echo "$q: $(find "$b" -maxdepth 1 -type f | wc -l) arquivos; mais novo: $(ls -1t "$b" 2>/dev/null | head -1)"; df -h "$b" | tail -1; }
   done
+  audit_camera_installer
   audit_units
 fi
 
