@@ -6,7 +6,7 @@ SHA=${1:?informe o SHA completo (40 hex)}; OUT=${2:-./release-out}
 [[ $SHA =~ ^[0-9a-f]{40}$ ]] || { echo "SHA inválido (use os 40 caracteres)"; exit 64; }
 git cat-file -e "$SHA^{commit}" || { echo "commit não existe localmente"; exit 66; }
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd); REL=replay-agora-release-${SHA:0:12}; W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-git archive --format=tar --prefix="$REL/" "$SHA" -- apps services/api services/local-agent services/media-worker scripts docs packages deploy 2>/dev/null | tar -x -C "$W"
+git archive --format=tar --prefix="$REL/" "$SHA" -- conftest.py pytest.ini apps services/api services/local-agent services/media-worker scripts docs packages deploy 2>/dev/null | tar -x -C "$W"
 cd "$W/$REL"
 # 1) nada sensível/indesejado dentro do pacote
 BAD=$(find . -type f \( -iname '*.bak*' -o -iname '*.backup*' -o -name '.env*' -o -name '*.pem' -o -name '*.key' -o -name 'credentials*.json' -o -name '*.db' -o -name '*.mp4' \) | grep -v '^./docs/capturas' || true)
