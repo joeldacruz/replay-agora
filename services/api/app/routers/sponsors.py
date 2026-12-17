@@ -124,6 +124,13 @@ async def upload_asset(sponsor_id: str, file: UploadFile = File(...), a: Auth = 
     data = await file.read(ad_compose.MAX_LOGO_BYTES + 1)
     info = ad_compose.load_logo(data)
     svc.lock_arena(db, s.arena_id)
+    asset = save_asset(db, s, data, info, a.user.id, "platform.ad_asset_upload")
+    db.commit()
+    return asset_out(asset)
+
+
+def save_asset(db: Session, s: AdSponsor, data: bytes, info: dict, user_id: str, action: str) -> AdSponsorAsset:
+    """Grava original + versão normalizada (nomes gerados pelo servidor) e a linha ad_sponsor_assets. Compartilhado com o App da Arena."""
     n = db.query(AdSponsorAsset).filter_by(sponsor_id=s.id).count() + 1
     ext = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}[info["mime"]]
     k_orig = storage.make_key(s.arena_id, "adlogos", f"{s.id}-v{n}-orig.{ext}")
@@ -132,13 +139,12 @@ async def upload_asset(sponsor_id: str, file: UploadFile = File(...), a: Auth = 
     storage.ensure_parent(k_norm).write_bytes(info["norm_png"])
     asset = AdSponsorAsset(sponsor_id=s.id, arena_id=s.arena_id, storage_key=k_orig, sha256=info["sha256"], mime_type=info["mime"], bytes=len(data),
                            width=info["width"], height=info["height"], norm_storage_key=k_norm, norm_sha256=info["norm_sha256"], version=n,
-                           created_by=a.user.id)
+                           created_by=user_id)
     db.add(asset)
     db.flush()
-    audit.record(db, a.user.id, s.arena_id, "platform.ad_asset_upload", "ad_sponsor", s.id, {"assetId": asset.id, "version": n, "sha256": info["sha256"],
-                                                                                              "bytes": len(data), "mime": info["mime"]})
-    db.commit()
-    return asset_out(asset)
+    audit.record(db, user_id, s.arena_id, action, "ad_sponsor", s.id, {"assetId": asset.id, "version": n, "sha256": info["sha256"],
+                                                                        "bytes": len(data), "mime": info["mime"]})
+    return asset
 
 
 @router.get("/sponsor-assets/{asset_id}/image")

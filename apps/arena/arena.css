@@ -129,3 +129,33 @@ dialog.g-sheet::backdrop { background: rgba(2, 12, 38, .6); }
 }
 
 .g-chips--3 { display: grid; grid-template-columns: repeat(3, 1fr); overflow: visible; } .g-chips--3 .g-chip { padding-inline: 6px; text-align: center; }
+
+/* ---------------------------------------------------------------- Patrocinadores da moldura (publicidade.js) */
+.ad-grid { display: grid; gap: 12px; grid-template-columns: 1fr; }
+.ad-card { display: grid; gap: 12px; align-content: start; }
+.ad-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.ad-body { display: grid; gap: 10px; min-width: 0; }
+.ad-body:has(.ad-logo) { grid-template-columns: 96px 1fr; align-items: start; }
+.ad-body .ad-next { grid-column: 1 / -1; }
+.ad-logo { display: grid; place-items: center; width: 96px; height: 96px; border-radius: 14px; overflow: hidden; border: 1px solid var(--line);
+  background: repeating-conic-gradient(#e6ebf3 0 25%, #fff 0 50%) 0 0 / 14px 14px; }
+.ad-logo img { max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; display: block; }
+.ad-info { display: grid; gap: 4px; align-content: start; min-width: 0; justify-items: start; }
+.ad-info strong { overflow-wrap: anywhere; } .ad-info small { color: var(--muted); }
+.ad-hint { font-size: .85rem; } .ad-hint--bad { color: var(--bad) !important; font-weight: 600; }
+.ad-next { display: grid; gap: 8px; padding-top: 10px; border-top: 1px dashed var(--line); } .ad-next-txt { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: .88rem; } .ad-next .g-more { margin-top: 0; }
+.ad-fs { border: 1.5px solid var(--line); border-radius: var(--radius-sm); padding: 8px 12px; margin: 0; } .ad-fs legend { font-weight: 700; font-size: .9rem; padding: 0 6px; }
+.ad-courts { display: grid; gap: 2px; }
+.ad-pv-wrap { display: grid; gap: 8px; }
+.ad-preview { display: grid; place-items: center; min-height: 120px; padding: 8px; border-radius: var(--radius-sm); background: #0b1b3d; color: #fff; }
+.ad-preview img { display: block; width: auto; max-width: 100%; max-height: 34svh; border-radius: 8px; }
+.ad-pv-status { color: var(--muted); }
+dialog.g-sheet:has(.ad-pv-wrap) { overflow-y: auto; }
+@media (min-width: 768px) { .ad-grid { grid-template-columns: 1fr 1fr; } }
+
+.ad-intro { color: var(--muted); font-size: .92rem; padding: 14px 16px; }
+.g-form:has(.ad-pv-wrap) { grid-template-columns: minmax(0, 1fr); }
+.g-form:has(.ad-pv-wrap) :is(.g-field, .g-grid2 > *, .ad-fs) { min-width: 0; }
+.g-form:has(.ad-pv-wrap) :is(.g-input, input[type=file]) { max-width: 100%; min-width: 0; }
+.g-form:has(.ad-pv-wrap) .g-grid2 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.g-form:has(.ad-pv-wrap) input[type=date] { padding-inline: 8px; font-size: .95rem; }

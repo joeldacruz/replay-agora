@@ -4,6 +4,7 @@ import { el, icon, brand, toast, fld, input } from './kit.js';
 import { inicio, replays, perfil, resetReplayFilters } from './views.js';
 import { gestao, quadras, patrocinios, musica, dadosArena } from './gestao.js';
 import { equipe } from './equipe.js';
+import { publicidade } from './publicidade.js';
 
 const root = document.getElementById('app');
 const api = createApi('ra_arena_token', () => { S.me = null; location.hash = '#/login'; });
@@ -91,7 +92,7 @@ function login(pre = {}) {
 document.body.classList.add('g-body');
 document.getElementById('app').innerHTML = '';
 const router = createRouter(root, {
-  '/': guarded(inicio), '/replays': guarded(replays), '/gestao': guarded(gestao), '/gestao/quadras': guarded(quadras), '/gestao/patrocinios': guarded(patrocinios),
+  '/': guarded(inicio), '/replays': guarded(replays), '/gestao': guarded(gestao), '/gestao/quadras': guarded(quadras), '/gestao/patrocinios': guarded(patrocinios), '/gestao/publicidade': guarded(publicidade),
   '/gestao/musica': guarded(musica), '/gestao/equipe': guarded(equipe), '/gestao/arena': guarded(dadosArena), '/perfil': guarded(perfil), '/login': login, '/auth/google': googleReturn, '/auth/google-done': () => { location.hash = '#/'; },
 }, () => { location.hash = '#/'; });
 ctx.router = router;

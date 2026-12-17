@@ -11,7 +11,7 @@ from .routers import (agent, agent_remote, arena, arena_capacity, auth, google_a
                       portal_monitor, user)
 
 from .routers import vibe_trial
-from .routers import personalization, real_test_clips, sponsors, trigger_intervals, vibe_schedule
+from .routers import arena_ads, personalization, real_test_clips, sponsors, trigger_intervals, vibe_schedule
 
 from .routers import arena_hours
 
@@ -65,6 +65,8 @@ def create_app() -> FastAPI:
     app.include_router(personalization.agent_router)
     app.include_router(trigger_intervals.router)
     app.include_router(trigger_intervals.agent_router)
+    app.include_router(arena_ads.router)
+    app.include_router(arena_ads.portal_router)
     app.include_router(real_test_clips.router)
     app.include_router(real_test_clips.agent_router)
     app.include_router(vibe_schedule.portal_router)

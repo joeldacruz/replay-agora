@@ -874,3 +874,20 @@ class CourtTriggerInterval(Base):
     error: Mapped[str | None] = mapped_column(String(300), nullable=True)
     observed_s: Mapped[int | None] = mapped_column(Integer, nullable=True)
     observed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class AdFrameFixedLogo(Base):
+    """Logos que já fazem parte da ARTE de uma moldura publicada (ex.: moldura V7 com Aura e UP Uniformes). Só informação: a arte NUNCA é alterada.
+
+    Serve para (1) o App da Arena mostrar o espaço como "fixo na moldura" e impedir uma campanha que duplicaria a logo visualmente e
+    (2) planejar a migração para logos independentes (campanhas ad_*) numa moldura de destino com o espaço vazio. Mantido só pelo Portal DEV."""
+    __tablename__ = "ad_frame_fixed_logos"
+    __table_args__ = (UniqueConstraint("frame_id", "slot_number"),)
+    id: Mapped[str] = _id()
+    arena_id: Mapped[str] = mapped_column(String(32), index=True)
+    frame_id: Mapped[str] = mapped_column(ForeignKey("frames.id", ondelete="CASCADE"), index=True)
+    slot_number: Mapped[int] = mapped_column(Integer)
+    sponsor_name: Mapped[str] = mapped_column(String(120))
+    note: Mapped[str] = mapped_column(String(300), default="")
+    created_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

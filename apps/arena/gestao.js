@@ -16,6 +16,7 @@ export async function gestao(ctx) {
     el('span', { class: 'g-tile' + (coral ? ' g-tile--coral' : '') }, icon(i, { size: 24 })), el('span', { class: 'g-row-text' }, el('strong', {}, title), el('small', {}, sub)), icon('chevronRight', { size: 20 }));
   ctx.page({ title: 'Gestão', content: el('div', { class: 'g-stack' },
     item('court', 'Quadras', `${courts.length} ${courts.length === 1 ? 'quadra cadastrada' : 'quadras cadastradas'}`, '/gestao/quadras'),
+    ctx.isAdmin() ? item('megaphone', 'Patrocinadores da moldura', 'Até 4 logos nos replays · cadastrar, trocar, renovar', '/gestao/publicidade', null, true) : '',
     item('megaphone', 'Patrocínios', `${sponsors.length} ${sponsors.length === 1 ? 'patrocinador' : 'patrocinadores'} · logos e campanhas`, '/gestao/patrocinios', null, true),
     item('music', 'Música e áudio', 'Faixas licenciadas e opções de áudio dos atletas', '/gestao/musica'),
     team ? item('users', 'Equipe', `${team.length} ${team.length === 1 ? 'pessoa' : 'pessoas'} com acesso`, '/gestao/equipe', null, true) : '',
