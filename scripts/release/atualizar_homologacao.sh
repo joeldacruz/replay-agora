@@ -10,11 +10,11 @@ H=${H:-/tmp/homolog}; PORT=18099; PARENT=${PARENT:-/srv/projetos}
 [ -f "$PKG" ] || { echo "pacote não encontrado"; exit 66; }
 [ -f "$PKG.sha256" ] && (cd "$(dirname "$PKG")" && sha256sum -c "$(basename "$PKG").sha256") || echo "AVISO: sem arquivo .sha256 ao lado do pacote (confira o SHA-256 manualmente)"
 PID=$(cat "$H/api.pid" 2>/dev/null || true); [ -n "$PID" ] && [ -d "/proc/$PID" ] || { echo "processo da homologação não encontrado em $H/api.pid"; exit 67; }
-tr '\0' ' ' < /proc/$PID/cmdline | grep -q "run_homologacao.py --port $PORT" || { echo "o PID de $H/api.pid não é a homologação na porta $PORT — abortando"; exit 67; }
-PY=$(readlink -f /proc/$PID/exe); OLDREL=$(tr '\0' '\n' < /proc/$PID/cmdline | grep run_homologacao.py | sed 's#/scripts/release/run_homologacao.py##')
+CMD=$(tr '\0' ' ' < /proc/$PID/cmdline); [[ $CMD == *"run_homologacao.py --port $PORT"* ]] || { echo "o PID de $H/api.pid não é a homologação na porta $PORT — abortando"; exit 67; }
+PY=$(readlink -f /proc/$PID/exe); OLDREL=$(tr '\0' '\n' < /proc/$PID/cmdline | sed -n 's#/scripts/release/run_homologacao.py$##p')
 DBURL=$(tr '\0' '\n' < /proc/$PID/environ | sed -n 's/^DATABASE_URL=//p'); DBF=${DBURL#sqlite:///}
 case "$DBF" in /srv/projetos/replay-agora-novo-stage*|*replay-agora-novo-stage*) echo "banco dentro da produção — abortando"; exit 68;; esac
-NAME=$(tar -tzf "$PKG" | head -1 | cut -d/ -f1); NEW=$PARENT/$NAME
+NAME=$(tar -tzf "$PKG" | sed -n '1p' | cut -d/ -f1); NEW=$PARENT/$NAME
 echo "homologação atual: PID $PID · release $OLDREL · banco $DBF"; echo "pacote novo: $NAME → $NEW"
 $PY - "$DBF" <<'PY'
 import sqlite3,sys; c=sqlite3.connect("file:%s?mode=ro"%sys.argv[1],uri=True); print("alembic_version atual:", c.execute("select version_num from alembic_version").fetchall())
