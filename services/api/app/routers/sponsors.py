@@ -116,13 +116,13 @@ def patch_sponsor(sponsor_id: str, body: SponsorPatch, a: Auth = Depends(platfor
 
 
 @router.post("/sponsors/{sponsor_id}/assets", status_code=201)
-async def upload_asset(sponsor_id: str, file: UploadFile = File(...), a: Auth = Depends(platform_auth), db: Session = Depends(get_db)):
+async def upload_asset(sponsor_id: str, fit: str = Form("none", pattern=r"^(none|proportional)$"), file: UploadFile = File(...), a: Auth = Depends(platform_auth), db: Session = Depends(get_db)):
     """Logo PNG/JPEG/WEBP (conteúdo validado de verdade). O ORIGINAL é preservado; uma versão normalizada é usada na composição.
     Nomes de armazenamento são gerados pelo servidor."""
     _rl(a, uploads)
     s = svc.sponsor_or_404(db, sponsor_id)
     data = await file.read(ad_compose.MAX_LOGO_BYTES + 1)
-    info = ad_compose.load_logo(data)
+    info = ad_compose.load_logo(data, shrink=(fit == "proportional"))
     svc.lock_arena(db, s.arena_id)
     n = db.query(AdSponsorAsset).filter_by(sponsor_id=s.id).count() + 1
     ext = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}[info["mime"]]
@@ -136,9 +136,9 @@ async def upload_asset(sponsor_id: str, file: UploadFile = File(...), a: Auth = 
     db.add(asset)
     db.flush()
     audit.record(db, a.user.id, s.arena_id, "platform.ad_asset_upload", "ad_sponsor", s.id, {"assetId": asset.id, "version": n, "sha256": info["sha256"],
-                                                                                              "bytes": len(data), "mime": info["mime"]})
+                                                                                              "bytes": len(data), "mime": info["mime"], "shrunk": info["shrunk"]})
     db.commit()
-    return asset_out(asset)
+    return {**asset_out(asset), "shrunk": info["shrunk"]}
 
 
 @router.get("/sponsor-assets/{asset_id}/image")

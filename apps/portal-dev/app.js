@@ -4,8 +4,8 @@ import { el, icon, brandLogo, toast, fld, input } from './kit.js';
 import { painel, planos, auditoria } from './views-core.js';
 import { arenas, arenaDetalhe, usuarios } from './views-usuarios.js?v=hours-by-court-20261129c';
 import { servidores, servidorDetalhe, quadras, cameras, botoeiras, replayCaptura, servicos, monitoramento } from './views-infra.js?v=replay-window-ti';
-import { molduras, molduraEditor } from './views-frames.js?v=agenda-compacta-20261128-211642';
-import { personalizacao } from './personalizacao.js?v=personalizacao-20261216';
+import { molduras, molduraEditor } from './views-frames.js?v=molduras-logos-20261218';
+import { moldurasLogos } from './personalizacao.js?v=molduras-logos-20261218';
 
 const root = document.getElementById('app');
 const api = createApi('ra_portal_token', () => { S.me = null; location.hash = '#/login'; });   // sessão curta e independente dos outros apps
@@ -16,7 +16,7 @@ const NAV = [
   ['Visão geral', [['/', 'dash', 'Painel Geral']]],
   ['Cadastros', [['/arenas', 'arena', 'Arenas'], ['/servidores', 'server', 'Servidores Locais'], ['/quadras', 'court', 'Quadras']]],
   ['Equipamentos', [['/cameras', 'camera', 'Câmeras'], ['/botoeiras', 'button', 'Botoeiras e Controladores']]],
-  ['Operação', [['/replay', 'replay', 'Replay e Captura'], ['/personalizacao', 'frame', 'Personalização da Arena'], ['/molduras', 'frame', 'Molduras e Identidade Visual'], ['/servicos', 'services', 'Serviços'], ['/monitoramento', 'monitor', 'Monitoramento']]],
+  ['Operação', [['/replay', 'replay', 'Replay e Captura'], ['/molduras-logos', 'frame', 'Molduras e logos'], ['/servicos', 'services', 'Serviços'], ['/monitoramento', 'monitor', 'Monitoramento']]],
   ['Administração', [['/usuarios', 'users', 'Usuários e Permissões'], ['/planos', 'plans', 'Planos e Cotas'], ['/auditoria', 'audit', 'Auditoria e Histórico']]],
 ];
 
@@ -53,7 +53,8 @@ async function ensure() {
 /** Moldura da página. opts: needArena, needServer, title, subtitle, actions, content */
 function shell({ title, subtitle, actions, content, needServer = false, hideCtx = false }) {
   const cur = location.hash.slice(1).split('?')[0] || '/';
-  const active = (p) => (p === '/' ? cur === '/' : cur === p || cur.startsWith(p + '/'));
+  const ALIAS = { '/molduras-logos': ['/molduras-logos', '/molduras', '/personalizacao'] };                // rotas antigas continuam destacando o menu único
+  const active = (p) => (p === '/' ? cur === '/' : (ALIAS[p] || [p]).some((q) => cur === q || cur.startsWith(q + '/')));
   const side = el('aside', { class: 'p-side', id: 'p-side', 'aria-label': 'Navegação principal' },
     el('div', { class: 'p-side-head' }, brandLogo(), el('button', { class: 'p-icon-btn', type: 'button', 'aria-label': 'Fechar menu', onclick: () => side.classList.remove('is-open') }, icon('close'))),
     el('div', { class: 'p-side-sub' }, 'Portal do Desenvolvedor'),
@@ -130,7 +131,7 @@ document.body.classList.add('p-body');
 const router = createRouter(root, {
   '/': guarded(painel), '/login': login, '/arenas': guarded(arenas), '/arenas/:id': guarded(arenaDetalhe), '/arenas/:id/:tab': guarded(arenaDetalhe), '/auth/google': googleReturn, '/servidores': guarded(servidores), '/servidores/:id': guarded(servidorDetalhe),
   '/servidores/:id/:tab': guarded(servidorDetalhe), '/quadras': guarded(quadras), '/cameras': guarded(cameras), '/botoeiras': guarded(botoeiras),
-  '/replay': guarded(replayCaptura), '/personalizacao': guarded(personalizacao), '/personalizacao/:tab': guarded(personalizacao), '/molduras': guarded(molduras), '/molduras/:id': guarded(molduraEditor), '/servicos': guarded(servicos),
+  '/replay': guarded(replayCaptura), '/molduras-logos': guarded(moldurasLogos), '/molduras-logos/:tab': guarded(moldurasLogos), '/personalizacao': guarded((c) => moldurasLogos(c, {})), '/personalizacao/:tab': guarded(moldurasLogos), '/molduras': guarded(molduras), '/molduras/:id': guarded(molduraEditor), '/servicos': guarded(servicos),
   '/monitoramento': guarded(monitoramento), '/usuarios': guarded(usuarios), '/planos': guarded(planos), '/auditoria': guarded(auditoria),
 }, () => { location.hash = '#/'; });
 router.go();

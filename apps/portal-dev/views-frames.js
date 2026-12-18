@@ -107,7 +107,7 @@ function installFrameBulkChooser(ctx, frames, courts) {
 
 export async function molduras(ctx) {
   const { S } = ctx;
-  if (!S.arenaId) return ctx.shell({ title: 'Molduras e Identidade Visual', content: empty('Cadastre uma arena primeiro.') });
+  if (!S.arenaId) return ctx.shell({ title: 'Molduras e logos · Editor avançado', content: empty('Cadastre uma arena primeiro.') });
   const [list, courts] = await Promise.all([ctx.api.get(`${P}/frames?arenaId=${S.arenaId}`), ctx.api.get(`${P}/arenas/${S.arenaId}/courts`)]);
   const importSheet = () => sheet({ title: 'Importar moldura', wide: true, submit: 'Importar', fields: [
     el('p', { class: 'p-lead' }, `Arena: ${ctx.arena().name}. Envie um PNG com transparência (a área transparente é a janela do vídeo) ou um ZIP com vários PNG. A arte nunca é esticada.`),
@@ -256,8 +256,8 @@ export async function molduras(ctx) {
     const fh = list.find((f) => f.id === c.settings?.frameHId), fv = list.find((f) => f.id === c.settings?.frameVId);
     return el('div', { class: 'p-item' }, el('span', { class: 'p-item-main' }, el('strong', {}, c.label), el('small', {}, `Horizontal: ${fh?.name || 'sem moldura'} · Vertical: ${fv?.name || 'sem moldura'}`)), el('a', { class: 'p-btn p-btn--outline p-btn--sm', href: '#/replay' }, 'Alterar'));
   });
-  ctx.shell({ title: 'Molduras e Identidade Visual', subtitle: 'Biblioteca de molduras da arena, com composição, versões e distribuição ao servidor local.', actions: el('button', { class: 'p-btn p-btn--primary', type: 'button', onclick: importSheet }, icon('upload', { size: 18 }), 'Importar moldura'),
-    content: el('div', { class: 'p-list' }, vibeAgenda, el('div', { class: 'p-ctxbar' }, el('span', {}, 'Arena: ', el('b', {}, ctx.arena().name))),
+  ctx.shell({ title: 'Molduras e logos · Editor avançado', subtitle: 'Biblioteca de molduras da arena, com composição, versões e distribuição ao servidor local.', actions: el('button', { class: 'p-btn p-btn--primary', type: 'button', onclick: importSheet }, icon('upload', { size: 18 }), 'Importar moldura'),
+    content: el('div', { class: 'p-list' }, el('a', { class: 'p-btn p-btn--ghost p-btn--sm', href: '#/molduras-logos/molduras' }, '← Voltar para Molduras e logos'), vibeAgenda, el('div', { class: 'p-ctxbar' }, el('span', {}, 'Arena: ', el('b', {}, ctx.arena().name))),
       section('Escolha uma moldura pronta', el('p', { class: 'p-muted' },
         'Escolha uma arte disponível por tema e formato. Para criar variações (praia, torneio, datas especiais ou patrocinadores), importe outros PNGs transparentes. Ajustes técnicos são opcionais.'),
         cards.length ? el('div', { class: 'p-grid' }, cards) : empty('Nenhuma moldura cadastrada nesta arena.', el('button', { class: 'p-btn p-btn--primary', type: 'button', onclick: importSheet }, 'Importar a primeira moldura'))),

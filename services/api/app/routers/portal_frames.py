@@ -28,7 +28,7 @@ MAX_ZIP_UPLOAD = 40 * 1024 * 1024
 
 
 def ver_out(v: FrameVersion) -> dict:
-    return {"id": v.id, "version": v.version, "sha256": v.sha256, "bytes": v.bytes, "width": v.width, "height": v.height, "window": json.loads(v.window_json),
+    return {"hasOriginal": storage.path_for(orig_key(v.storage_key)).exists(), "id": v.id, "version": v.version, "sha256": v.sha256, "bytes": v.bytes, "width": v.width, "height": v.height, "window": json.loads(v.window_json),
             "layout": json.loads(v.layout_json), "note": v.note, "createdAt": iso(v.created_at)}
 
 
@@ -61,10 +61,18 @@ def _orient(w: int, h: int, wanted: str) -> str:
     return "horizontal" if w >= h else "vertical"
 
 
-def _store(db: Session, f: Frame, png: bytes, w: int, h: int, sha: str, layout: dict | None, window: dict | None, user_id: str, note: str = "") -> FrameVersion:
+def orig_key(key: str) -> str:
+    """Chave do ORIGINAL preservado quando a arte foi ajustada proporcionalmente (derivada da chave da versão; sem coluna nova)."""
+    return key[:-4] + "-original.png" if key.endswith(".png") else key + "-original"
+
+
+def _store(db: Session, f: Frame, png: bytes, w: int, h: int, sha: str, layout: dict | None, window: dict | None, user_id: str, note: str = "",
+           original: bytes | None = None) -> FrameVersion:
     n = (db.query(FrameVersion).filter_by(frame_id=f.id).count()) + 1
     key = storage.make_key(f.arena_id, "frames", f"{f.id}-v{n}.png")
     storage.ensure_parent(key).write_bytes(png)
+    if original is not None:
+        storage.ensure_parent(orig_key(key)).write_bytes(original)
     win = window or frameimg.detect_window(png)
     v = FrameVersion(frame_id=f.id, arena_id=f.arena_id, version=n, storage_key=key, sha256=sha, bytes=len(png), width=w, height=h,
                      window_json=json.dumps(win), layout_json=json.dumps(layout or framing.default_layout()), note=note[:200], created_by=user_id)
@@ -91,7 +99,7 @@ def frames(arenaId: str, a: Auth = Depends(platform_auth), db: Session = Depends
 @router.post("/frames", status_code=201)
 async def create_frames(arenaId: str = Form(...), name: str = Form("", max_length=80), description: str = Form("", max_length=300),
                         orientation: str = Form("auto"), kind: str = Form("default"), courtId: str | None = Form(None),
-                        file: UploadFile = File(...), a: Auth = Depends(platform_auth), db: Session = Depends(get_db)):
+                        fit: str = Form("none", pattern=r"^(none|proportional)$"), file: UploadFile = File(...), a: Auth = Depends(platform_auth), db: Session = Depends(get_db)):
     """PNG único ou ZIP com PNGs (cada PNG vira uma moldura da arena)."""
     if not db.get(Arena, arenaId):
         raise HTTPException(404, "arena não encontrada")
@@ -104,6 +112,8 @@ async def create_frames(arenaId: str = Form(...), name: str = Form("", max_lengt
     data = await _read(file, MAX_ZIP_UPLOAD)
     items: list[tuple[str, bytes]]
     if data[:2] == b"PK":
+        if fit != "none":
+            raise HTTPException(422, "o ajuste proporcional vale só para um PNG único (não para ZIP)")
         items = frameimg.extract_zip_pngs(data)
     else:
         if len(name.strip()) < 2:
@@ -111,6 +121,12 @@ async def create_frames(arenaId: str = Form(...), name: str = Form("", max_lengt
         items = [(name.strip(), data)]
     created = []
     for fname, blob in items:
+        original, note = None, "versão inicial"
+        if fit == "proportional":
+            orig_png, ow, oh, _osha = frameimg.validate_png(blob)             # o ORIGINAL (recodificado sem metadados, alfa intacto) fica guardado
+            fitted, info = frameimg.fit_proportional(blob)
+            if info["adjusted"]:
+                original, blob, note = orig_png, fitted, f"versão inicial · ajustada de {ow}×{oh} para {info['to'][0]}×{info['to'][1]} (original preservado)"
         png, w, h, sha = frameimg.validate_png(blob)
         label = name.strip() if len(items) == 1 else (Path(fname).stem.replace("_", " ")[:80] or "Moldura")
         if len(items) > 1 and name.strip():
@@ -121,8 +137,8 @@ async def create_frames(arenaId: str = Form(...), name: str = Form("", max_lengt
                   created_by=a.user.id)
         db.add(f)
         db.flush()
-        _store(db, f, png, w, h, sha, None, None, a.user.id, "versão inicial")
-        audit.record(db, a.user.id, arenaId, "platform.frame_create", "frame", f.id, {"name": f.name, "sha256": sha, "bytes": len(png)})
+        _store(db, f, png, w, h, sha, None, None, a.user.id, note, original=original)
+        audit.record(db, a.user.id, arenaId, "platform.frame_create", "frame", f.id, {"name": f.name, "sha256": sha, "bytes": len(png), "adjusted": original is not None})
         created.append(f)
     db.commit()
     return [frame_out(db, f, detail=True) for f in created]
@@ -165,15 +181,22 @@ def patch_frame(fid: str, body: FramePatch, a: Auth = Depends(platform_auth), db
 
 
 @router.post("/frames/{fid}/versions", status_code=201)
-async def new_version(fid: str, note: str = Form("", max_length=200), file: UploadFile = File(...), a: Auth = Depends(platform_auth), db: Session = Depends(get_db)):
+async def new_version(fid: str, note: str = Form("", max_length=200), fit: str = Form("none", pattern=r"^(none|proportional)$"), file: UploadFile = File(...), a: Auth = Depends(platform_auth), db: Session = Depends(get_db)):
     """Substitui o arquivo criando NOVA versão (a anterior fica no histórico; a composição atual é herdada)."""
     f = _frame(db, fid)
-    png, w, h, sha = frameimg.validate_png(await _read(file, frameimg.MAX_PNG_BYTES))
+    raw = await _read(file, frameimg.MAX_PNG_BYTES)
+    original = None
+    if fit == "proportional":
+        orig_png, ow, oh, _osha = frameimg.validate_png(raw)
+        raw, info = frameimg.fit_proportional(raw)
+        if info["adjusted"]:
+            original, note = orig_png, (note or "arquivo substituído") + f" · ajustada de {ow}×{oh} (original preservado)"
+    png, w, h, sha = frameimg.validate_png(raw)
     cur = db.get(FrameVersion, f.current_version_id) if f.current_version_id else None
     layout = json.loads(cur.layout_json) if cur else None
     window = frameimg.detect_window(png)
-    v = _store(db, f, png, w, h, sha, layout, window, a.user.id, note or "arquivo substituído")
-    audit.record(db, a.user.id, f.arena_id, "platform.frame_version", "frame", f.id, {"version": v.version, "sha256": sha})
+    v = _store(db, f, png, w, h, sha, layout, window, a.user.id, (note or "arquivo substituído")[:200], original=original)
+    audit.record(db, a.user.id, f.arena_id, "platform.frame_version", "frame", f.id, {"version": v.version, "sha256": sha, "adjusted": original is not None})
     db.commit()
     return frame_out(db, f, detail=True)
 
@@ -222,6 +245,7 @@ def delete_frame(fid: str, a: Auth = Depends(platform_auth), db: Session = Depen
         raise HTTPException(409, "moldura em uso pelas quadras: " + ", ".join(u["court"] for u in uses))
     for v in db.query(FrameVersion).filter_by(frame_id=f.id):
         storage.delete(v.storage_key)
+        storage.delete(orig_key(v.storage_key))
     audit.record(db, a.user.id, f.arena_id, "platform.frame_delete", "frame", f.id, {"name": f.name})
     db.delete(f)
     db.commit()
@@ -234,6 +258,18 @@ def frame_image(fid: str, version: int | None = None, a: Auth = Depends(platform
     if not v or v.arena_id != f.arena_id:
         raise HTTPException(404, "versão não encontrada")
     return Response(storage.path_for(v.storage_key).read_bytes(), media_type="image/png", headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+
+
+@router.get("/frames/{fid}/original")
+def frame_original(fid: str, version: int | None = None, a: Auth = Depends(platform_auth), db: Session = Depends(get_db)):
+    """Arte ORIGINAL enviada antes do ajuste proporcional (se houve ajuste); sem ajuste, devolve a própria imagem da versão."""
+    f = _frame(db, fid)
+    v = (db.query(FrameVersion).filter_by(frame_id=f.id, version=version).first() if version else db.get(FrameVersion, f.current_version_id))
+    if not v or v.arena_id != f.arena_id:
+        raise HTTPException(404, "versão não encontrada")
+    p = storage.path_for(orig_key(v.storage_key))
+    return Response((p if p.exists() else storage.path_for(v.storage_key)).read_bytes(), media_type="image/png",
+                    headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff", "Content-Disposition": 'attachment; filename="moldura-original.png"'})
 
 
 class PreviewIn(BaseModel):

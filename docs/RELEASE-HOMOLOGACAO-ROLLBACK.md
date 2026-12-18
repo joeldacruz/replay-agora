@@ -9,7 +9,7 @@
 | Antes (suposição) | Agora (auditado) | Consequência |
 |---|---|---|
 | Repositório da central limpo, em `936e2b6`/`2936e39` | `HEAD 357d197c…` em `homolog/quadra01-integracao-20261122`, **21 modificados + ~19 não versionados** (incl. migrações 0014–0016 e `.bak`) | **Nunca** `git checkout/pull/reset/clean` ali. Instalar a release em **diretório novo**; salvar a árvore suja no backup; rollback = voltar o serviço ao diretório antigo |
-| Natal V5 ativa | **V7** ativa (Aura + UP), SHA `8657e64a…fe79c`, nas duas quadras | Verificação de preservação usa a V7 |
+| Natal V5 ativa | **V9** ativa em produção (informado em 2026-12-18; SHA **a confirmar** na auditoria). A V7 (`8657e64a…fe79c`) é histórica | Verificação de preservação usa a V9 (`ATIVA_SHA`) e mantém a V7 como referência |
 | Buffer `.mp4` | Buffer real `.ts` (`YYYYMMDDTHHMMSS.ts`), 93 seg./quadra | `glob: "*.ts"`, `segmentSeconds` medido |
 | Motor igual à referência | Motores Q01 ≠ Q02 ≠ referência (`legacy_engine_mp4.py`, `buffer.py`, `replay.py`) | Nada do repositório substitui; teste real **não** prova o motor instalado |
 | Sem agenda automática na arena | Timers `replayagora-vibe-schedule*.timer` (1/min) já gravam `vibe-schedule-cache` | `arena_sync frames` usa `stateDir` próprio; **sem paralelo** no mesmo cache |
@@ -107,7 +107,7 @@ systemctl is-active replay-camera-setup.service cloudflared-replayagora-arena-vi
 
 ## Fase 6 — Verificações funcionais
 **6.1 Moldura/patrocinadores [REAL-BUFFER]** — publique na central **de homologação** e rode `… arena_sync --config … --only frames`. “Sincronizado” só após o recibo real (revisão + versionId + SHA-256). Remover/vencer ⇒ volta à moldura-base.
-A V7 de produção **não** é reaplicada: o cache sazonal real (`vibe-schedule-cache`) não é lido nem escrito.
+A moldura de produção (V9; V7 histórica) **não** é reaplicada: o cache sazonal real (`vibe-schedule-cache`) não é lido nem escrito.
 **6.2 Intervalo das botoeiras** — Portal de homologação define 5 s ⇒ `--only trigger-interval` ⇒ “aplicado” só com leitura de volta == pedido (arquivo em `/var/lib/replayagora-homolog/`). O `leitor.py` instalado (5,0 s, monotônico, SHA `7e8238c7…`) **não é alterado**; patch em `ENTREGA-AGENTE-BOTOEIRA-TESTE-REAL.md` §2, só em janela sem jogos.
 **6.3 Vídeo de teste privado com o buffer real [REAL-BUFFER]** — Portal de homologação (origem **real**) e `… --only test-clip`. Critério: MP4 privado (`global_admin`, auditado), segmentos completos `.ts`, moldura aplicada, janela x=14 y=34 w=1046 h=1823, contain/preto. **Ressalva:** usa o motor de **referência** do repositório, não o instalado.
 
@@ -121,7 +121,7 @@ sha256sum /srv/replayagora/quadra0{1,2}/app/{buffer,replay,legacy_engine_mp4,fra
 systemctl is-active replay-camera-setup.service cloudflared-replayagora-arena-vibe.service replayagora-botoeira01.service replayagora-buffer01.service replayagora-buffer02.service
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8765/                                                 # 401 (sem credenciais)
 ```
-V7 `8657e64a…fe79c`, contain/preto, x=14 y=34 w=1046 h=1823, 22 s e 5 s permanecem; Aura e UP seguem desenhadas na arte V7 (migração para logos independentes = etapa posterior, outra branch).
+V9 ativa (SHA a confirmar; antes dela, V7 `8657e64a…fe79c`), contain/preto, x=14 y=34 w=1046 h=1823, 22 s e 5 s permanecem; Aura e UP: conferir se seguem desenhadas na arte da V9 (migração para logos independentes = etapa posterior, outra branch).
 
 ## Fase 8 — Implantação em produção (SOMENTE com autorização expressa; janela sem jogos)
 Nada de `git` no repositório sujo. O dado (banco, storage, agendas) fica onde está; só o **diretório de código** muda, por drop-in do systemd (reversível):
@@ -145,5 +145,20 @@ Arena: ativar o timer do `arena_sync` só após `--dry-run` e com `stateDir` def
 | Migrações 0017–0019 + código (Fase 8) | `sudo systemctl stop replayagora-novo-stage.service` ⇒ `sudo rm -f /etc/systemd/system/replayagora-novo-stage.service.d/release.conf && sudo systemctl daemon-reload` ⇒ restaurar o banco: `cp $BKP/replay.db $DB` (ou `alembic downgrade 0016` com o código novo) ⇒ `sudo systemctl start replayagora-novo-stage.service` ⇒ `curl http://127.0.0.1:18082/api/health`. O código antigo (árvore suja) **nunca foi alterado**; `$BKP/repo-completo.tgz` é a cópia de segurança |
 | `arena_sync` | `systemctl disable --now <timer>`; o agente volta ao cache/arquivos atuais; molduras e agendas permanecem |
 | Leitor (se alterado) | restaurar `leitor.py.bak-AAAAMMDD` e reiniciar **na mesma janela**; apagar `trigger-intervals.json` (volta 5,0 s) |
-| Moldura | nada a reverter: a V7 e a moldura-base nunca são alteradas; derivadas são camada separada; falha ⇒ agente usa a base sem reiniciar motores |
-| Verificação pós-rollback | `alembic current` (= antes); `/api/health`; `diff` dos hashes da Fase 7; V7 `8657e64a…` nas duas quadras |
+| Moldura | nada a reverter: a V9 (e a V7 histórica) e a moldura-base nunca são alteradas; derivadas são camada separada; falha ⇒ agente usa a base sem reiniciar motores |
+| Verificação pós-rollback | `alembic current` (= antes); `/api/health`; `diff` dos hashes da Fase 7; V9 ativa (SHA da auditoria) nas duas quadras |
+
+## Atualização incremental da homologação (porta 18099) — Molduras e logos
+
+Situação confirmada: a homologação isolada no cmtb-srv01 já roda em `127.0.0.1:18099`, com banco de homologação na migração **0019**. Este pacote **não adiciona migração** (0020 continua fora; a 0020 pertence a `feat/arena-gestor-patrocinadores`). A atualização troca **apenas o código** da API de homologação e preserva banco, armazenamento, agendas, usuários, molduras e testes já feitos.
+
+`scripts/release/atualizar_homologacao.sh <pacote.tar.gz>` (simulação por padrão; `--aplicar` para executar):
+1. confere o SHA-256 do pacote e que `$H/api.pid` é mesmo o `run_homologacao.py --port 18099` (recusa qualquer outro processo e a porta 18082);
+2. faz backup consistente do banco de homologação (`sqlite3 .backup`) e das pastas `storage`/`vibe` em `$H/backups/pre-atualizacao-<data>`;
+3. extrai a release em diretório **novo** (nunca sobrescreve) e confere que o `head` do Alembic do pacote = versão atual do banco; se houver migração pendente, **não para nada**;
+4. para somente o PID da homologação e sobe a nova release com o **mesmo ambiente** do processo anterior (herdado de `/proc`, sem exibir segredos) e o mesmo Python;
+5. checa `/api/health`; se falhar, religa automaticamente a release anterior.
+
+Rollback manual: parar o PID de `$H/api.pid`, iniciar de novo com `run_homologacao.py` do diretório anotado em `$H/backups/pre-atualizacao-*/release-anterior.txt`; para desfazer dados, restaurar `$H/backups/.../replay.db` com a API parada. Produção, serviços systemd, Arduino, câmeras e Cloudflare não são tocados.
+
+Novidades a validar nesta atualização (Portal DEV → **Molduras e logos**): menu único e 4 abas; importação com checklist de formato/dimensões/transparência; ajuste proporcional para 1080×1920 com original preservado (`GET /api/platform/frames/{id}/original`, somente `global_admin` com MFA); logos grandes reduzidas proporcionalmente (original preservado); prévia, centralização automática e opção de remover margens externas; os quatro espaços lado a lado fora da janela do vídeo; editor avançado em `#/molduras/:id`; rotas antigas `#/personalizacao*` funcionando.

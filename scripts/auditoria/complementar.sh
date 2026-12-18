@@ -4,7 +4,9 @@
 #   arena:    /tmp/complementar.sh arena   > ~/complementar-arena-$(date +%Y%m%d-%H%M).txt 2>&1
 # Nada é alterado, iniciado, reiniciado ou apagado. Não imprime segredos (valores de Environment só para nomes allow-listados), e-mails nem tokens.
 set -u
-V7=8657e64aa706de5af433ab2150126d8a18418e65d4a47d783827491b593fe79c
+V7=8657e64aa706de5af433ab2150126d8a18418e65d4a47d783827491b593fe79c   # histórica
+ATIVA_SHA=${ATIVA_SHA:-}                                                # SHA-256 da moldura ativa atual (V9), informado por quem audita
+export ATIVA_SHA
 FRAME=caf1b6e3a26b42a6b7354be22e14321c
 BASE=${BASE:-/srv/projetos/replay-agora-novo-stage}
 hr() { printf '\n===== %s =====\n' "$1"; }
@@ -37,6 +39,7 @@ for t in ("arenas", "courts", "frames", "frame_versions", "court_settings", "cou
 print("molduras (id, nome, tipo, versão ativa):")
 for r in q("SELECT f.id, f.name, f.kind, v.version FROM frames f LEFT JOIN frame_versions v ON v.id=f.current_version_id ORDER BY f.name") if "frames" in tabs else []: print("  ", r)
 print("V7 esperada presente em frame_versions:", q("SELECT frame_id, version, bytes, width, height, window_json FROM frame_versions WHERE sha256=?", (os.environ["V7"],)))
+if os.environ.get("ATIVA_SHA"): print("moldura ATIVA (V9) presente em frame_versions:", q("SELECT frame_id, version, bytes, width, height FROM frame_versions WHERE sha256=?", (os.environ["ATIVA_SHA"],)) or "NÃO ENCONTRADA")
 print("versões do frame %s:" % os.environ["FRAME"][:8])
 for r in q("SELECT version, substr(sha256,1,16), bytes, note FROM frame_versions WHERE frame_id=? ORDER BY version", (os.environ["FRAME"],)): print("  ", r)
 print("duração por quadra (court_settings pre/post; court_replay_durations):")

@@ -6,10 +6,12 @@ Este repositório **não contém** o estado dos servidores e **nenhuma entrega d
 ## 1. Fatos confirmados pelas auditorias
 | Item | Valor confirmado | Fonte |
 |---|---|---|
-| Moldura ativa | **ARENA VIBE NATAL V7** (Aura Odontologia no espaço 1, UP Uniformes no espaço 2), agendamento **seasonal**, ativo | cache sazonal da arena, recibo por quadra |
+| Moldura ativa | **ARENA VIBE NATAL V9** (informado pelo responsável em 2026-12-18; substitui a V7). Agendamento **seasonal**. A V9 ainda **não foi auditada** neste repositório: SHA-256, janela e conteúdo (Aura/UP desenhadas ou logos separadas) **a confirmar** com `scripts/auditoria/complementar.sh` | informação do responsável; auditoria pendente |
 | Frame ID | `caf1b6e3a26b42a6b7354be22e14321c` | idem |
-| SHA-256 da V7 | `8657e64aa706de5af433ab2150126d8a18418e65d4a47d783827491b593fe79c` (integridade **True**, “V7 esperada” **True** em **Q01 e Q02**) | idem |
+| SHA-256 da V9 | **a confirmar** (rodar a auditoria complementar com `ATIVA_SHA=<sha da V9>`) | pendente |
+| V7 (histórica) — SHA-256 | `8657e64aa706de5af433ab2150126d8a18418e65d4a47d783827491b593fe79c` (integridade **True**, “V7 esperada” **True** em **Q01 e Q02**) | idem |
 | Enquadramento | `contain`, fundo `black`, janela x=14, y=34, w=1046, h=1823 | idem (as duas quadras) |
+| V7 | **histórica**, não é mais a ativa em produção (última auditada: íntegra nas duas quadras, enquadramento acima). Preservar o arquivo, não apagar | — |
 | V5 | histórico (`aac90449648659376d15f8915b8e27a22d6937150f59e3eb313928ee6507daeb`); **não é a ativa** | — |
 | Bloqueio das botoeiras | `BLOQUEIO_REPLAY_SEGUNDOS = 5.0`, relógio monotônico (**SIM**) no `leitor.py` instalado | arena |
 | `leitor.py` instalado | SHA-256 `7e8238c77929fd7cb16c9946cfcb086f1711508e34be3516afaf9d6201eb66c2`, 664 `replayadmin`, 3183 bytes, mtime 2026-12-17 01:24:56 UTC; `replayagora-botoeira01.service` ativo desde 01:24:56 UTC | arena |
@@ -39,7 +41,7 @@ Este repositório **não contém** o estado dos servidores e **nenhuma entrega d
 1. Nenhum arquivo versionado aqui substitui `leitor.py`, `replay.py`, `buffer.py`, `legacy_engine_mp4.py`, `framing.py`, molduras, agendas, cache sazonal, units ou o instalador de câmeras.
 2. `botoeira_lockout.py` é **referência** + patch **proposto** (`ENTREGA-AGENTE-BOTOEIRA-TESTE-REAL.md` §2). O leitor instalado (5 s, monotônico) **só muda** por decisão humana, em janela sem jogo, com `leitor.py.bak-AAAAMMDD`.
 3. Migrações **0017–0019 são aditivas**. A **0020** pertence à branch `feat/arena-gestor-patrocinadores` e não entra nesta release.
-4. A moldura-base (V7) é sempre mantida; a derivada com patrocinador é camada separada. Aura e UP Uniformes continuam **desenhadas na arte da V7**; a migração para logos independentes (sem duplicar) só ocorre numa etapa própria, com autorização.
+4. A moldura-base ativa (V9; a V7 fica como histórico) é sempre mantida; a derivada com patrocinador é camada separada. Aura e UP Uniformes continuam **desenhadas na arte vigente (verificar na V9 antes de qualquer migração para logos independentes)**; a migração para logos independentes (sem duplicar) só ocorre numa etapa própria, com autorização.
 5. Instalador de câmeras: não sobrescrever, não alterar autenticação, nenhuma credencial em repositório/log.
 6. Duração: 22 s só será tratada como confirmada quando `complementar.sh arena` e o banco da central (`court_settings`, `court_replay_durations`) concordarem. Q01/Q02 do motor legado (15 s/20 s citados antes) **não** se confundem com a janela de 22 s do AgentService.
 

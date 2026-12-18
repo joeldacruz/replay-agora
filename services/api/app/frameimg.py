@@ -55,6 +55,27 @@ def validate_png(data: bytes) -> tuple[bytes, int, int, str]:
     return png, w, h, hashlib.sha256(png).hexdigest()
 
 
+TARGET_SIZE = (1080, 1920)          # resolução exigida das molduras aplicáveis (vertical 9:16)
+RATIO_TOLERANCE = 0.005             # 0,5 %: acima disso o ajuste proporcional recusa (nunca distorce nem recorta)
+
+
+def fit_proportional(data: bytes, target: tuple[int, int] = TARGET_SIZE) -> tuple[bytes, dict]:
+    """Ajuste PROPORCIONAL à resolução exigida: só aceita imagem com a mesma proporção (±0,5 %), reamostra com LANCZOS em modo
+    pré-multiplicado (RGBa) para não criar halos nas bordas translúcidas, e preserva o canal alfa. Nunca estica, recorta nem preenche.
+    Devolve (png_ajustado, info). O chamador guarda o ORIGINAL à parte."""
+    png, w, h, _ = validate_png(data)
+    tw, th = target
+    if (w, h) == (tw, th):
+        return png, {"adjusted": False, "from": [w, h], "to": [tw, th]}
+    if abs((w / h) - (tw / th)) > (tw / th) * RATIO_TOLERANCE:
+        raise _bad(f"proporção {w}×{h} diferente da exigida ({tw}×{th}, 9:16): o ajuste automático não distorce nem recorta. Exporte a arte na proporção 9:16.")
+    with Image.open(io.BytesIO(png)) as im:
+        out = im.convert("RGBa").resize((tw, th), Image.LANCZOS).convert("RGBA")
+    buf = io.BytesIO()
+    out.save(buf, "PNG", optimize=True)
+    return buf.getvalue(), {"adjusted": True, "from": [w, h], "to": [tw, th], "upscaled": tw * th > w * h}
+
+
 def detect_window(png: bytes) -> dict:
     """Janela do vídeo = maior região transparente FECHADA pela moldura (não conectada às bordas da imagem)."""
     with Image.open(io.BytesIO(png)) as im:

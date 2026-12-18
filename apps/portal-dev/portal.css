@@ -170,3 +170,12 @@ dialog.p-sheet::backdrop { background: rgba(2, 12, 38, .6); }
 .pz-handle { position: absolute; right: -2px; bottom: -2px; width: 14px; height: 14px; background: var(--coral); border-radius: 4px; cursor: nwse-resize; }
 .pz-num { display: grid; grid-template-columns: 70px repeat(4, minmax(0, 1fr)); gap: 6px; align-items: end; } .pz-num .p-input { min-height: 34px; padding: 4px 6px; }
 @media (max-width: 760px) { .pz-court, .pz-apply, .pz-camp, .pz-mapper { grid-template-columns: minmax(0, 1fr); } .pz-court .pz-preview { max-width: 200px; margin-inline: auto; } .pz-thumb--lg { max-width: 110px; } .pz-num { grid-template-columns: 56px repeat(4, minmax(0, 1fr)); } }
+
+/* ---- Molduras e logos: validação de imagem e abas ---- */
+.pz-checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: .88rem; } .pz-checks li { display: flex; gap: 8px; align-items: flex-start; }
+.pz-checks .is-ok > span:first-child { color: var(--ok, #1a8f4c); font-weight: 800; } .pz-checks .is-warn > span:first-child { color: #b26a00; font-weight: 800; } .pz-checks .is-bad { color: var(--bad, #c0392b); } .pz-checks .is-bad > span:first-child { font-weight: 800; }
+.pz-fit { align-items: flex-start; background: rgba(255, 160, 0, .08); border-radius: 10px; padding: 8px 10px; } .pz-fit small { display: block; color: var(--muted); font-weight: 400; }
+.pz-checkerboard { background: conic-gradient(#ddd 25%, #fff 0 50%, #ddd 0 75%, #fff 0) 0 0/16px 16px; border-radius: 10px; padding: 6px; max-width: 160px; } .pz-checkerboard img { max-width: 100%; max-height: 220px; display: block; margin: 0 auto; }
+.p-tabs--wrap { flex-wrap: wrap; overflow-x: visible; }
+.pz-flow { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; } .pz-flow .p-btn { flex: 1 1 140px; }
+.pz-agenda-list { display: grid; gap: 8px; }

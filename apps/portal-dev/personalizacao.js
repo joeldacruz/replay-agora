@@ -1,7 +1,12 @@
-// Personalização da Arena: Visão geral · Molduras · Patrocinadores. Um único modal por ação (selecionar → configurar → visualizar → confirmar).
+// Molduras e logos (menu único): Visão geral · Molduras · Patrocinadores · Agenda. Um único modal por ação (selecionar → configurar → visualizar → confirmar).
 // A moldura é só a identidade visual; a publicidade é uma camada separada (4 espaços) composta no servidor com o MESMO compositor da produção.
 // IDs, versões, revisões e SHA-256 ficam na seção "Detalhes técnicos" (recolhida). Nada aqui altera motores, câmeras ou botoeiras.
 import { el, icon, toast, sheet, confirmSheet, fld, input, select, check, empty, badge, section } from './kit.js';
+import { imagePicker } from './imagem.js?v=molduras-logos-20261218';
+import { vibeScheduleSection } from './vibe_schedule_ui.js?v=agenda-compacta-20261128-211642';
+
+const BASE = '#/molduras-logos';
+const fldBox = (label, ctl, hint) => el('div', { class: 'p-field' }, el('span', {}, label), ctl, hint ? el('small', {}, hint) : '');   // sem <label> envolvente (o seletor tem checkbox próprio)
 
 const P = '/api/platform';
 const SYNC = { published: ['Publicado no servidor central', 'warn'], waiting: ['Aguardando sincronização', 'warn'], synced: ['Sincronizado na arena', 'ok'],
@@ -28,25 +33,25 @@ function authImg(ctx, path, props = {}) {
 }
 
 // ------------------------------------------------------------------------------------------------ casca com abas
-export async function personalizacao(ctx, { tab } = {}) {
+export async function moldurasLogos(ctx, { tab } = {}) {
   const { S } = ctx;
-  if (!S.arenaId) return ctx.shell({ title: 'Personalização da Arena', content: empty('Cadastre uma arena primeiro.') });
-  const current = ['geral', 'molduras', 'patrocinadores'].includes(tab) ? tab : 'geral';
+  if (!S.arenaId) return ctx.shell({ title: 'Molduras e logos', content: empty('Cadastre uma arena primeiro.') });
+  const current = ['geral', 'molduras', 'patrocinadores', 'agenda'].includes(tab) ? tab : 'geral';
   const ov = await ctx.api.get(`${P}/arenas/${S.arenaId}/personalization/overview`);
   const courts = ov.courts;
   if (sel.courts !== 'all') sel.courts = sel.courts.filter((id) => courts.some((c) => c.id === id)) || 'all';
   if (sel.courts !== 'all' && !sel.courts.length) sel.courts = 'all';
   const chosen = sel.courts === 'all' ? courts : courts.filter((c) => sel.courts.includes(c.id));
 
-  const tabs = el('div', { class: 'p-tabs', role: 'tablist', 'aria-label': 'Personalização' }, [['geral', 'Visão geral'], ['molduras', 'Molduras'], ['patrocinadores', 'Patrocinadores']]
-    .map(([k, l]) => el('a', { class: 'p-tab' + (k === current ? ' is-on' : ''), href: '#/personalizacao/' + k, role: 'tab', 'aria-selected': k === current ? 'true' : 'false' }, l)));
-  const picker = el('div', { class: 'p-tabs', role: 'group', 'aria-label': 'Quadras' },
+  const tabs = el('div', { class: 'p-tabs p-tabs--wrap', role: 'tablist', 'aria-label': 'Molduras e logos' }, [['geral', 'Visão geral'], ['molduras', 'Molduras'], ['patrocinadores', 'Patrocinadores'], ['agenda', 'Agenda']]
+    .map(([k, l]) => el('a', { class: 'p-tab' + (k === current ? ' is-on' : ''), href: BASE + '/' + k, role: 'tab', 'aria-selected': k === current ? 'true' : 'false' }, l)));
+  const picker = el('div', { class: 'p-tabs p-tabs--wrap', role: 'group', 'aria-label': 'Quadras' },
     el('button', { type: 'button', class: 'p-tab' + (sel.courts === 'all' ? ' is-on' : ''), onclick: () => { sel.courts = 'all'; ctx.go(); } }, 'Todas as quadras'),
     courts.map((c) => el('button', { type: 'button', class: 'p-tab' + (sel.courts !== 'all' && sel.courts.includes(c.id) ? ' is-on' : ''),
       onclick: () => { sel.courts = [c.id]; ctx.go(); } }, c.label)));
   const body = current === 'geral' ? await visaoGeral(ctx, ov, chosen)
-    : current === 'molduras' ? await molduras(ctx, ov, chosen) : await patrocinadores(ctx, ov, chosen);
-  ctx.shell({ title: 'Personalização da Arena', subtitle: `${ov.arena.name} — molduras e publicidade em um só lugar. Fuso: ${ov.timezone}.`,
+    : current === 'molduras' ? await molduras(ctx, ov, chosen) : current === 'agenda' ? await agenda(ctx, ov, chosen) : await patrocinadores(ctx, ov, chosen);
+  ctx.shell({ title: 'Molduras e logos', subtitle: `${ov.arena.name} — molduras, logos de patrocinadores e agenda de trocas em um só lugar. Fuso: ${ov.timezone}.`,
     content: el('div', { class: 'pz' }, tabs, courts.length ? picker : '', ov.unsupportedCourts?.length ? el('p', { class: 'p-banner' },
       'Sem programação de moldura (ainda não habilitadas): ' + ov.unsupportedCourts.map((c) => c.label).join(', ')) : '', body) });
 }
@@ -63,7 +68,7 @@ async function visaoGeral(ctx, ov, chosen) {
         .catch(() => imgUrl(ctx, frame.imageUrl).then((u) => { prev.src = u; }));
     }
     const slots = el('div', { class: 'pz-slots' }, c.slots.map((s) => el('button', { type: 'button', class: 'pz-slot' + (s.campaign ? ' is-on' : ''),
-      title: s.mapped ? '' : 'A moldura efetiva não tem este espaço mapeado', onclick: () => { location.hash = '#/personalizacao/patrocinadores'; } },
+      title: s.mapped ? '' : 'A moldura efetiva não tem este espaço mapeado', onclick: () => { location.hash = BASE + '/patrocinadores'; } },
     el('b', {}, 'Espaço ' + pad2(s.slot)), el('span', {}, s.campaign ? s.campaign.sponsor : (s.mapped ? 'Disponível' : 'Sem mapa')))));
     const sync = c.sync || {};
     return section(c.label, el('div', { class: 'pz-court' }, prev, el('div', { class: 'p-list' },
@@ -77,8 +82,8 @@ async function visaoGeral(ctx, ov, chosen) {
         el('small', {}, `Chave da quadra: ${c.key} · Revisão da programação: ${c.revision || '—'} · Último acesso do agente: ${brDateTime(sync.lastFetchAt)}`)))));
   }));
   const actions = el('div', { class: 'p-row' },
-    el('a', { class: 'p-btn p-btn--outline', href: '#/personalizacao/molduras' }, 'Alterar moldura'),
-    el('a', { class: 'p-btn p-btn--outline', href: '#/personalizacao/patrocinadores' }, 'Patrocinadores'),
+    el('a', { class: 'p-btn p-btn--outline', href: BASE + '/molduras' }, 'Alterar moldura'),
+    el('a', { class: 'p-btn p-btn--outline', href: BASE + '/patrocinadores' }, 'Patrocinadores'),
     el('button', { type: 'button', class: 'p-btn p-btn--primary', onclick: () => testeVideo(ctx, ov, chosen) }, 'Gerar vídeo de teste privado'),
     el('button', { type: 'button', class: 'p-btn p-btn--outline', onclick: ctx.guard(async () => {
       const r = await ctx.api.post(`${P}/arenas/${ctx.S.arenaId}/personalization/sync-request`, { courtIds: sel.courts === 'all' ? 'all' : sel.courts });
@@ -150,10 +155,25 @@ function testeVideo(ctx, ov, chosen) {
 async function molduras(ctx, ov, chosen) {
   const showArchived = sel.archived === true;
   const list = await ctx.api.get(`${P}/arenas/${ctx.S.arenaId}/personalization/frames?archived=${showArchived}`);
-  const importar = () => sheet({ title: 'Importar moldura', submit: 'Importar', fields: [
-    el('p', { class: 'p-lead' }, 'Envie um PNG vertical 1080×1920 com a janela do vídeo transparente. Depois, mapeie os quatro espaços de publicidade (ou reutilize as posições da moldura anterior).'),
-    fld('Arquivo PNG', input('file', { type: 'file', accept: 'image/png', required: true })), fld('Nome', input('name', { maxlength: 80, required: true }))],
-  onSubmit: async (fd) => { fd.set('arenaId', ctx.S.arenaId); fd.set('kind', 'event'); const r = await ctx.api.form('POST', `${P}/frames`, fd); toast('Moldura importada.'); mapaEspacos(ctx, r[0].id, r[0].name, true); } });
+  const importar = () => {
+    const pick = imagePicker('frame', { name: 'file', onChange: () => { const b = d?.form.querySelector('[type=submit]'); if (b) b.disabled = !pick.ready(); hint.textContent = pick.ready() ? '' : pick.blocker(); } });
+    const hint = el('small', { class: 'p-muted', 'aria-live': 'polite' }, 'Escolha o arquivo para verificar.');
+    let d = null;
+    d = sheet({ title: 'Importar moldura', submit: 'Importar e mapear espaços', wide: true, fields: [
+      el('p', { class: 'p-lead' }, 'Envie um PNG vertical 9:16 com a janela do vídeo transparente. Conferimos formato, dimensões e transparência antes de enviar; se a proporção estiver certa mas a resolução não, oferecemos o ajuste para 1080×1920 (o original é guardado).'),
+      fldBox('Arquivo PNG', pick), fld('Nome', input('name', { maxlength: 80, required: true })), hint],
+    onSubmit: async (fd) => {
+      if (!pick.ready()) throw new Error(pick.blocker());
+      const v = pick.value(); fd.set('file', v.file); fd.set('fit', v.fit); fd.set('arenaId', ctx.S.arenaId); fd.set('kind', 'event');
+      const r = await ctx.api.form('POST', `${P}/frames`, fd);
+      toast(v.fit === 'proportional' ? 'Moldura importada e ajustada (original preservado).' : 'Moldura importada.');
+      mapaEspacos(ctx, r[0].id, r[0].name, true, async () => {                                    // próximo passo guiado: aplicar ou agendar
+        const fresh = (await ctx.api.get(`${P}/arenas/${ctx.S.arenaId}/personalization/frames`)).find((x) => x.id === r[0].id);
+        if (fresh?.applicable) proximoPasso(ctx, fresh, chosen);
+      });
+    } });
+    d.form.querySelector('[type=submit]').disabled = true;
+  };
   const cards = list.map((f) => el('article', { class: 'pz-frame' + (f.archived ? ' is-archived' : '') },
     authImg(ctx, f.imageUrl, { alt: 'Miniatura de ' + f.name, class: 'pz-thumb' }),
     el('div', { class: 'pz-frame-body' }, el('strong', {}, f.name),
@@ -163,7 +183,7 @@ async function molduras(ctx, ov, chosen) {
         f.archived ? el('button', { class: 'p-btn p-btn--outline p-btn--sm', type: 'button', onclick: ctx.guard(async () => { await ctx.api.post(`${P}/frames/${f.id}/unarchive`); ctx.go(); }) }, 'Restaurar')
           : [el('button', { class: 'p-btn p-btn--primary p-btn--sm', type: 'button', disabled: !f.applicable, onclick: () => aplicar(ctx, f, chosen, 'now') }, 'Aplicar'),
             el('button', { class: 'p-btn p-btn--outline p-btn--sm', type: 'button', disabled: !f.applicable, onclick: () => aplicar(ctx, f, chosen, 'schedule') }, 'Agendar'),
-            el('a', { class: 'p-btn p-btn--outline p-btn--sm', href: '#/molduras/' + f.id }, 'Editar'),
+            el('a', { class: 'p-btn p-btn--outline p-btn--sm', href: '#/molduras/' + f.id, title: 'Abre o editor avançado de layout, versões e quadras' }, 'Editor avançado'),
             el('button', { class: 'p-btn p-btn--outline p-btn--sm', type: 'button', onclick: () => mapaEspacos(ctx, f.id, f.name, false) }, 'Espaços'),
             el('button', { class: 'p-btn p-btn--outline p-btn--sm', type: 'button', onclick: ctx.guard(async () => { await ctx.api.post(`${P}/frames/${f.id}/duplicate`, {}); toast('Moldura duplicada.'); ctx.go(); }) }, 'Duplicar'),
             el('button', { class: 'p-btn p-btn--outline p-btn--sm', type: 'button', onclick: () => historico(ctx, f) }, 'Histórico'),
@@ -173,7 +193,7 @@ async function molduras(ctx, ov, chosen) {
   return el('div', { class: 'p-list' }, el('div', { class: 'p-row' },
     el('button', { type: 'button', class: 'p-btn p-btn--primary', onclick: importar }, 'Importar moldura'),
     el('button', { type: 'button', class: 'p-btn p-btn--outline', onclick: () => { sel.archived = !showArchived; ctx.go(); } }, showArchived ? 'Ver ativas' : 'Ver arquivadas'),
-    el('a', { class: 'p-btn p-btn--ghost', href: '#/molduras' }, 'Calendário e editor avançado')),
+    el('a', { class: 'p-btn p-btn--ghost', href: '#/molduras' }, 'Editor avançado e biblioteca completa')),
   list.length ? el('div', { class: 'pz-gallery' }, cards) : empty(showArchived ? 'Nenhuma moldura arquivada.' : 'Nenhuma moldura cadastrada. Importe a primeira.'));
 }
 
@@ -244,7 +264,7 @@ function aplicar(ctx, frame, chosen, mode0) {
 }
 
 // ------------------------------------------------------------------------------------------------ mapa visual dos 4 espaços
-async function mapaEspacos(ctx, frameId, name, firstTime) {
+async function mapaEspacos(ctx, frameId, name, firstTime, then) {
   const data = await ctx.api.get(`${P}/frames/${frameId}/ad-slots`);
   const W = data.refWidth, H = data.refHeight;
   const slots = {};
@@ -272,7 +292,10 @@ async function mapaEspacos(ctx, frameId, name, firstTime) {
   const numRows = {};
   const numbers = (n) => { const g = slots[n]; if (!g || !numRows[n]) return; for (const k of ['x', 'y', 'w', 'h']) numRows[n][k].value = g[k]; };
   const buildSlot = (n) => {
-    if (!slots[n]) slots[n] = { x: Math.round(W * 0.05), y: Math.round(H * 0.82) + (n - 1) * 0, w: Math.round(W * 0.2), h: Math.round(W * 0.17), padding: 8, radius: 16 };
+    if (!slots[n]) {                                                          // padrão: 4 colunas lado a lado, logo abaixo da janela do vídeo (sem sobreposição)
+      const gap = Math.round(W * 0.02), w = Math.round((W - gap * 5) / 4), below = win.y + win.h + gap, h = Math.max(32, Math.min(Math.round(H * 0.08), H - below - gap));
+      slots[n] = { x: gap + (n - 1) * (w + gap), y: Math.min(below, H - h - gap), w, h, padding: 8, radius: 16 };
+    }
     if (!boxes[n]) {
       boxes[n] = el('div', { class: 'pz-box', tabindex: 0, onpointerdown: drag(n, 'move') }, el('span', {}, pad2(n)), el('i', { class: 'pz-handle', onpointerdown: (e) => { e.stopPropagation(); drag(n, 'size')(e); } }));
       stage.append(boxes[n]);
@@ -308,7 +331,7 @@ async function mapaEspacos(ctx, frameId, name, firstTime) {
       if (e.status === 409) { const fresh = await ctx.api.get(`${P}/frames/${frameId}/ad-slots`); revision = fresh.revision; throw new Error(errMsg(e)); }
       throw new Error(errMsg(e));
     }
-    toast('Espaços salvos.'); ctx.go();
+    toast('Espaços salvos.'); ctx.go(); then?.();
   } });
 }
 
@@ -350,7 +373,8 @@ function campanha(ctx, ov, chosen, sponsors, frames, c) {
   let prevTimer = null;
   const spons = el('input', { class: 'p-input', name: 'sponsorName', list: 'pz-sponsors', maxlength: 120, required: true, placeholder: 'Nome do patrocinador', value: c.sponsor?.name || '', autocomplete: 'off' });
   const dl = el('datalist', { id: 'pz-sponsors' }, sponsors.map((s) => el('option', { value: s.name })));
-  const file = el('input', { class: 'p-input', type: 'file', name: 'logo', accept: 'image/png,image/jpeg,image/webp' });
+  const logoPick = imagePicker('logo', { name: 'logo', onChange: () => schedulePreview() });
+  const chosenLogo = () => (logoPick.ready() ? logoPick.value() : { file: null, fit: 'none' });
   const start = input('start', { type: 'date', required: true, value: c.start || today });
   const end = input('end', { type: 'date', value: editing ? (c.end || '') : addDays(today, 30) });
   const noEnd = el('input', { type: 'checkbox', name: 'noEnd', checked: editing && c.end === null });
@@ -368,10 +392,12 @@ function campanha(ctx, ov, chosen, sponsors, frames, c) {
     let sp = sponsors.find((s) => s.name.toLowerCase() === name.toLowerCase());
     if (!sp) { sp = await ctx.api.post(`${P}/arenas/${ctx.S.arenaId}/sponsors`, { name }); sponsors.push(sp); }
     state.sponsorId = sp.id;
-    if (file.files[0]) {
-      const fd = new FormData(); fd.set('file', file.files[0]);
+    if (logoPick.value().file && !logoPick.ready()) throw new Error(logoPick.blocker());
+    if (chosenLogo().file) {
+      const fd = new FormData(); fd.set('file', chosenLogo().file); fd.set('fit', chosenLogo().fit);
       const a = await ctx.api.form('POST', `${P}/sponsors/${sp.id}/assets`, fd);
-      state.assetId = a.id; file.value = '';
+      state.assetId = a.id; logoPick.reset();
+      if (a.shrunk) toast('Logo reduzida proporcionalmente ao limite; o original foi preservado.');
     } else if (!state.assetId || sp.id !== c.sponsor?.id) {
       state.assetId = sp.currentAsset?.id || '';
     }
@@ -380,9 +406,9 @@ function campanha(ctx, ov, chosen, sponsors, frames, c) {
   const refreshPreview = async () => {
     const f = frameInfo;
     if (!f || !f.supportsAds) { prevNote.textContent = 'A moldura efetiva não tem espaços mapeados: use "Espaços" na aba Molduras para habilitar a publicidade.'; return; }
-    if (!state.assetId && !file.files[0]) { prevNote.textContent = 'Envie a logo para ver a prévia.'; return; }
+    if (!state.assetId && !chosenLogo().file) { prevNote.textContent = 'Envie a logo para ver a prévia.'; return; }
     try {
-      if (file.files[0] || !state.assetId) await ensureSponsorAsset();
+      if (chosenLogo().file || !state.assetId) await ensureSponsorAsset();
       prev.src = await ctx.api.blobUrl(`${P}/arenas/${ctx.S.arenaId}/sponsor-campaigns/preview`, { frameId: f.id, courtId: chosen[0].id,
         draft: { slot: c.slot, assetId: state.assetId, placement: state.placement } });
       prev.hidden = false;
@@ -397,7 +423,6 @@ function campanha(ctx, ov, chosen, sponsors, frames, c) {
   };
   const schedulePreview = () => { renderSummary(); clearTimeout(prevTimer); prevTimer = setTimeout(refreshPreview, 350); };
   [spons, start, end, noEnd].forEach((x) => x.addEventListener('input', renderSummary));
-  file.addEventListener('change', schedulePreview);
   const actionsRow = editing ? el('div', { class: 'p-row' },
     el('button', { type: 'button', class: 'p-btn p-btn--outline p-btn--sm', onclick: ctx.guard(async () => {
       const n = prompt('Novo encerramento (AAAA-MM-DD) — deixe vazio para sem prazo:', c.end || '');
@@ -409,10 +434,10 @@ function campanha(ctx, ov, chosen, sponsors, frames, c) {
   const dlg = sheet({ title: editing ? `Espaço ${pad2(c.slot)} — ${c.sponsor.name}` : `Nova publicidade — Espaço ${pad2(c.slot)}`, wide: true, submit: 'Confirmar e aplicar', fields: [
     el('div', { class: 'pz-camp' }, el('div', { class: 'p-list' },
       fld('Patrocinador', spons, 'Escolha um já cadastrado ou digite um novo nome.'), dl,
-      fld('Logo (PNG, JPEG ou WEBP)', file, editing ? 'Envie uma nova imagem para trocar a logo sem criar outra campanha.' : 'Obrigatória para um novo patrocinador.'),
+      fldBox('Logo (PNG, JPEG ou WEBP)', logoPick, editing ? 'Envie uma nova imagem para trocar a logo sem criar outra campanha.' : 'Obrigatória para um novo patrocinador.'),
       el('div', { class: 'p-fields' }, fld('Data inicial', start), fld('Data final (inclusiva)', end)), el('label', { class: 'p-check' }, noEnd, 'Sem prazo de encerramento'),
-      fld('Quadras', courtBoxes), el('h3', {}, 'Ajuste visual da logo'), ctl('scale', 'Tamanho (proporcional)', 0.2, 1, 0.05), ctl('dx', 'Posição horizontal', -0.5, 0.5, 0.05), ctl('dy', 'Posição vertical', -0.5, 0.5, 0.05),
-      el('label', { class: 'p-check' }, trim, 'Recortar margens externas da logo (reversível)'), resetBtn, actionsRow,
+      fld('Quadras', courtBoxes), el('h3', {}, 'Ajuste visual da logo'), el('p', { class: 'p-muted' }, 'Logos quadradas, horizontais ou verticais são ajustadas automaticamente ao espaço, sem deformar e centralizadas. Use os controles só para refinar; a prévia ao lado é gerada pelo mesmo compositor da produção.'), ctl('scale', 'Tamanho (proporcional)', 0.2, 1, 0.05), ctl('dx', 'Posição horizontal', -0.5, 0.5, 0.05), ctl('dy', 'Posição vertical', -0.5, 0.5, 0.05),
+      el('label', { class: 'p-check' }, trim, 'Remover margens externas da logo (reversível; só na composição, o original não muda)'), resetBtn, actionsRow,
       el('details', { class: 'pz-tech' }, el('summary', {}, 'Opções avançadas'), fld('Observações administrativas', notes), el('label', { class: 'p-check' }, enabled, 'Campanha ativa (desmarque para suspender)'),
         el('label', { class: 'p-check' }, draftBox, 'Salvar como rascunho (não aparece nos replays)'),
         editing ? el('small', {}, `Revisão: ${c.revision} · Campanha: ${c.id}`) : '')),
@@ -436,3 +461,40 @@ function campanha(ctx, ov, chosen, sponsors, frames, c) {
   } });
   renderSummary(); schedulePreview();
 }
+
+// ------------------------------------------------------------------------------------------------ próximo passo guiado após importar
+function proximoPasso(ctx, frame, chosen) {
+  sheet({ title: 'Moldura pronta', hideSubmit: true, cancel: 'Agora não', fields: [
+    el('p', { class: 'p-lead' }, `"${frame.name}" foi importada e os espaços foram salvos. O que deseja fazer agora?`),
+    el('div', { class: 'pz-flow' },
+      el('button', { type: 'button', class: 'p-btn p-btn--primary', onclick: () => aplicar(ctx, frame, chosen, 'now') }, 'Aplicar agora'),
+      el('button', { type: 'button', class: 'p-btn p-btn--outline', onclick: () => aplicar(ctx, frame, chosen, 'schedule') }, 'Agendar período'),
+      el('button', { type: 'button', class: 'p-btn p-btn--outline', onclick: () => aplicar(ctx, frame, chosen, 'default') }, 'Definir como padrão')),
+    el('p', { class: 'p-muted' }, 'Nada é enviado às quadras sem a sua confirmação no resumo; a arena confirma quando sincronizar.')],
+  onSubmit: async () => {} });
+}
+
+// ------------------------------------------------------------------------------------------------ agenda: trocas programadas + agendar + agenda automática
+async function agenda(ctx, ov, chosen) {
+  const frames = (await ctx.api.get(`${P}/arenas/${ctx.S.arenaId}/personalization/frames`)).filter((f) => f.applicable && !f.archived);
+  const agendar = () => {
+    if (!frames.length) return toast('Importe uma moldura 1080×1920 primeiro.', true);
+    const pick = select('frameId', frames.map((f) => [f.id, f.name]), frames[0].id);
+    sheet({ title: 'Agendar período', submit: 'Continuar', fields: [el('p', { class: 'p-lead' }, 'Escolha a moldura; no próximo passo defina as datas e veja o resumo antes de confirmar.'), fld('Moldura', pick)],
+      onSubmit: async (fd) => { const f = frames.find((x) => x.id === fd.get('frameId')); setTimeout(() => aplicar(ctx, f, chosen, 'schedule'), 0); } });
+  };
+  const rows = chosen.map((c) => {
+    const f = c.effective?.frame;
+    return el('div', { class: 'p-item' }, el('div', { class: 'p-grow' }, el('b', {}, c.label),
+      el('div', { class: 'p-muted' }, f ? `Hoje: ${f.name} (${c.effective.source === 'seasonal' ? 'programada' : 'padrão'})` : 'Sem moldura efetiva'),
+      el('div', { class: 'p-muted' }, c.nextChange ? `Próxima troca: ${brDate(c.nextChange.date)} → ${c.nextChange.frame?.name || 'moldura padrão'}` : 'Nenhuma troca programada.')), syncBadge(c.sync || {}));
+  });
+  const legacy = await vibeScheduleSection(ctx, chosen, await ctx.api.get(`${P}/frames?arenaId=${ctx.S.arenaId}`)).catch(() => null);
+  return el('div', { class: 'p-list' },
+    el('p', { class: 'p-lead' }, 'Troque a moldura por período (ex.: Natal, Ano Novo) e acompanhe o que cada quadra vai exibir. Todas as alterações passam por um resumo e pela sua confirmação.'),
+    el('div', { class: 'p-row' }, el('button', { type: 'button', class: 'p-btn p-btn--primary', onclick: agendar }, 'Agendar período'),
+      el('a', { class: 'p-btn p-btn--outline', href: BASE + '/molduras' }, 'Escolher moldura na galeria')),
+    section('Situação por quadra', rows.length ? el('div', { class: 'pz-agenda-list' }, rows) : empty('Nenhuma quadra selecionada.')),
+    legacy ? section('Agenda automática por datas', legacy) : '');
+}
+export { moldurasLogos as personalizacao };

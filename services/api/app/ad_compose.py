@@ -44,7 +44,10 @@ def sniff(data: bytes) -> str | None:
     return None
 
 
-def load_logo(data: bytes) -> dict:
+MAX_SHRINK_PIXELS = 40_000_000     # teto de decodificação ao reduzir (proteção contra bomba de descompressão)
+
+
+def load_logo(data: bytes, shrink: bool = False) -> dict:
     """Valida o CONTEÚDO real (nunca extensão/Content-Type): PNG, JPEG ou WEBP estático. Devolve o PNG normalizado (RGBA, sem
     metadados, orientação EXIF aplicada), dimensões do original e SHA-256 do original. SVG/GIF/animados/ícones são recusados."""
     if not data:
@@ -55,13 +58,14 @@ def load_logo(data: bytes) -> dict:
     if fmt is None:
         raise _bad("formato não aceito: envie PNG, JPEG ou WEBP")
     with frameimg._lock:
-        old, Image.MAX_IMAGE_PIXELS = Image.MAX_IMAGE_PIXELS, MAX_LOGO_PIXELS + 1
+        old, Image.MAX_IMAGE_PIXELS = Image.MAX_IMAGE_PIXELS, (MAX_SHRINK_PIXELS if shrink else MAX_LOGO_PIXELS) + 1
         try:
             with Image.open(io.BytesIO(data)) as im:
                 if im.format != fmt:
                     raise _bad("conteúdo não corresponde ao formato")
                 w, h = im.size
-                if w < MIN_LOGO_SIDE or h < MIN_LOGO_SIDE or w > MAX_LOGO_SIDE or h > MAX_LOGO_SIDE or w * h > MAX_LOGO_PIXELS:
+                too_big = w > MAX_LOGO_SIDE or h > MAX_LOGO_SIDE or w * h > MAX_LOGO_PIXELS
+                if w < MIN_LOGO_SIDE or h < MIN_LOGO_SIDE or (too_big and not shrink):
                     raise _bad(f"dimensões fora dos limites ({MIN_LOGO_SIDE}–{MAX_LOGO_SIDE} px por lado)")
                 if getattr(im, "n_frames", 1) > 1 or getattr(im, "is_animated", False):
                     raise _bad("imagens animadas não são aceitas")
@@ -70,6 +74,9 @@ def load_logo(data: bytes) -> dict:
                 im.load()
                 im = ImageOps.exif_transpose(im) if fmt == "JPEG" else im
                 rgba = im.convert("RGBA")
+                if shrink and too_big:           # redução PROPORCIONAL (premultiplicada: preserva transparência); o original segue intacto
+                    k = min(MAX_LOGO_SIDE / w, MAX_LOGO_SIDE / h, (MAX_LOGO_PIXELS / (w * h)) ** 0.5)
+                    rgba = rgba.convert("RGBa").resize((max(MIN_LOGO_SIDE, int(w * k)), max(MIN_LOGO_SIDE, int(h * k))), Image.LANCZOS).convert("RGBA")
         except HTTPException:
             raise
         except (UnidentifiedImageError, OSError, SyntaxError, Image.DecompressionBombError, ValueError):
@@ -79,7 +86,7 @@ def load_logo(data: bytes) -> dict:
     out = io.BytesIO()
     rgba.save(out, "PNG", optimize=False, compress_level=6)
     norm = out.getvalue()
-    return {"norm_png": norm, "norm_sha256": hashlib.sha256(norm).hexdigest(), "width": w, "height": h, "mime": MIME[fmt],
+    return {"shrunk": bool(shrink and too_big), "norm_png": norm, "norm_sha256": hashlib.sha256(norm).hexdigest(), "width": w, "height": h, "mime": MIME[fmt],
             "sha256": hashlib.sha256(data).hexdigest()}
 
 
